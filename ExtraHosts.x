@@ -98,7 +98,6 @@ static UIView *EHInstall(UIView *stock, NSString *prefix, CGFloat radius) {
 
 #pragma mark - lock screen passcode keypad
 
-// the round fill view of a keypad button: known ivar names, then "plain UIView, squarish, round, no children"
 static UIView *EHPassStock(UIView *button) {
     UIView *named = LGFindView(button, @[@"circleView", @"backgroundView", @"fillView"]);
     if (named && CGRectGetWidth(named.bounds) >= 40.0) return named;
@@ -136,7 +135,7 @@ static void EHCollectPadButtons(UIView *root, NSUInteger depth, NSMutableArray<U
     }
 }
 
-static UIView *EHPassVisual(UIView *stock) {   // what to scale on press: the sibling container if there is one
+static UIView *EHPassVisual(UIView *stock) {
     return objc_getAssociatedObject(stock, kEHContainerKey) ?: stock;
 }
 
@@ -168,7 +167,7 @@ static void EHInjectPassButton(UIView *button) {
         objc_setAssociatedObject(stock, kEHPassBgKey, stock.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGFloat radius = MIN(CGRectGetWidth(stock.bounds), CGRectGetHeight(stock.bounds)) * 0.5;
     if (plainFill) {
-        stock.backgroundColor = UIColor.clearColor;   // the stock fill would sit under the glass
+        stock.backgroundColor = UIColor.clearColor;
         stock.layer.cornerRadius = radius;
     }
 
@@ -184,7 +183,7 @@ static void EHInjectPassButton(UIView *button) {
         tint.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.12];
         objc_setAssociatedObject(stock, kEHPassTintKey, tint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (tint.superview != glass) [glass addSubview:tint];   // inside the glass: survives its "hide stock children" pass
+    if (tint.superview != glass) [glass addSubview:tint];
     if (!sEHPassButtons) sEHPassButtons = [NSHashTable weakObjectsHashTable];
     [sEHPassButtons addObject:button];
 }
@@ -211,7 +210,6 @@ static void EHPassHighlight(UIView *button, BOOL highlighted) {
     }
 }
 
-// the passcode lock view: scan it for keypad buttons whenever it lays out
 static void EHSyncPassRoot(UIView *root) {
     if (!sEHPassRoots) sEHPassRoots = [NSHashTable weakObjectsHashTable];
     [sEHPassRoots addObject:root];
@@ -243,7 +241,6 @@ static void EHSyncPassRoot(UIView *root) {
 %end
 %end
 
-// known button classes (hooked only if they exist): same injection plus the press animation
 %group EHPassBtnA
 %hook SBPasscodeNumberPadButton
 - (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
@@ -276,7 +273,25 @@ static void EHSyncPassRoot(UIView *root) {
 %end
 %end
 
-#pragma mark - iOS 12 keyboard background & process hooks
+#pragma mark - iOS 12 Keyboard & UIKitCore Declarations
+
+@interface UIInputWindowController : UIViewController
+- (UIView *)inputView;
+- (UIView *)inputAccessoryView;
+- (BOOL)isInputViewVisible;
+@end
+
+@interface UIKeyboardImpl : NSObject
++ (id)sharedInstance;
+- (id)inputDelegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)isActive;
+@end
+
+@interface UIKeyboardLayoutStar : UIView
+- (id)keyplane;
+- (void)layoutSubviews;
+@end
 
 static BOOL EHIsKeyboardBackdrop(UIView *view) {
     return [NSStringFromClass(view.class) isEqualToString:@"UIKBBackdropView"] && view.window && view.superview;
@@ -298,7 +313,7 @@ static void EHSyncKeyboard(UIView *stock) {
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    UIView *inputView = [self inputView];
+    UIView *inputView = [(UIInputWindowController *)self inputView];
     if (inputView && LGActive() && LGHostEnabled(@"Keyboard")) {
         // Active process keyboard root container handling
     }
