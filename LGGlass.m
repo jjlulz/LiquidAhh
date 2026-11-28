@@ -32,6 +32,7 @@ static const LGStyle kStyles[] = {
     { "Passcode",       12.0, 1.5, 0.0,  0.12, 0.55 },
     { "VolumeHUD",      14.0, 1.6, 1.0,  0.18, 0.50 },
     { "Keyboard",       20.0, 1.5, 1.0,  0.35, 0.35 },
+    { "Alerts",         18.0, 1.5, 1.0,  0.30, 0.50 },
 };
 
 static const LGStyle *LGStyleForPrefix(NSString *prefix) {
