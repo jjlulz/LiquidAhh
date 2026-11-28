@@ -152,19 +152,6 @@ static UIView *EHPassVisual(UIView *stock) {
     return objc_getAssociatedObject(stock, kEHContainerKey) ?: stock;
 }
 
-static void EHResetPassButton(UIView *button) {
-    UIView *stock = objc_getAssociatedObject(button, kEHPassStockKey);
-    if (!stock) return;
-    UIView *visual = EHPassVisual(stock);
-    EHRemove(stock);
-    visual.transform = CGAffineTransformIdentity;
-    id color = objc_getAssociatedObject(stock, kEHPassBgKey);
-    if (color) stock.backgroundColor = (color == NSNull.null) ? nil : color;
-    objc_setAssociatedObject(stock, kEHPassBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(stock, kEHPassTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, kEHPassStockKey, nil, OBJC_ASSOCIATION_ASSIGN);
-}
-
 static void EHInjectPassButton(UIView *button) {
     if (!LGActive()) return;
     if (!button.window || !LGHostEnabled(@"Passcode")) { EHResetPassButton(button); return; }
@@ -180,8 +167,10 @@ static void EHInjectPassButton(UIView *button) {
         objc_setAssociatedObject(stock, kEHPassBgKey, stock.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGFloat radius = MIN(CGRectGetWidth(stock.bounds), CGRectGetHeight(stock.bounds)) * 0.5;
     if (plainFill) {
-        stock.backgroundColor = UIColor.clearColor;   // the stock fill would sit under the glass
+        stock.backgroundColor = UIColor.clearColor;
+        stock.alpha = 1.0;   // iOS 12 stock fill has alpha 0.15; set to 1.0 so glass shows
         stock.layer.cornerRadius = radius;
+        stock.layer.masksToBounds = YES;
     }
 
     UIView *glass = EHInstall(stock, @"Passcode", radius);
@@ -206,6 +195,26 @@ static void EHSyncPassButton(UIView *button) { EHInjectPassButton(button); }
 static void EHPassHighlight(UIView *button, BOOL highlighted) {
     if (!LGActive()) return;
     @try {
+        UIView *stock = objc_getAssociatedObject(button, kEHPassStockKey);
+        UIView *tint = stock ? objc_getAssociatedObject(stock, kEHPassTintKey) : nil;
+        if (!stock || !tint) return;
+        if ([NSStringFromClass(stock.class) isEqualToString:@"UIView"]) {
+            stock.backgroundColor = UIColor.clearColor;
+            stock.alpha = 1.0;   // prevent iOS from resetting alpha back to 0.15 on tap
+        }
+        UIView *visual = EHPassVisual(stock);
+        [UIView animateWithDuration:0.3 delay:0
+             usingSpringWithDamping:0.65 initialSpringVelocity:0.5
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            visual.transform = highlighted ? CGAffineTransformMakeScale(1.16, 1.16) : CGAffineTransformIdentity;
+            tint.backgroundColor = highlighted ? [UIColor colorWithWhite:1.0 alpha:0.55]
+                                               : [UIColor colorWithWhite:0.0 alpha:0.12];
+        } completion:nil];
+    } @catch (NSException *exception) {
+        LGLog(@"extra: highlight exception %@", exception.reason);
+    }
+}
         UIView *stock = objc_getAssociatedObject(button, kEHPassStockKey);
         UIView *tint = stock ? objc_getAssociatedObject(stock, kEHPassTintKey) : nil;
         if (!stock || !tint) return;
