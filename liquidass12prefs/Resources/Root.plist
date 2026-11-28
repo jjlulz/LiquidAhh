@@ -296,6 +296,20 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>cellClass</key>
+			<string>LGGlassSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jjlulz.liquidass12</string>
+			<key>key</key>
+			<string>Alerts.Enabled</string>
+			<key>label</key>
+			<string>Alerts</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 		</dict>
 		<dict>
