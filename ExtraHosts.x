@@ -159,12 +159,7 @@ static void EHResetPassButton(UIView *button) {
     EHRemove(stock);
     visual.transform = CGAffineTransformIdentity;
     id color = objc_getAssociatedObject(stock, kEHPassBgKey);
-    if (color) {
-        stock.backgroundColor = (color == NSNull.null) ? nil : color;
-        if ([NSStringFromClass(stock.class) isEqualToString:@"UIView"]) {
-            stock.alpha = 0.15;
-        }
-    }
+    if (color) stock.backgroundColor = (color == NSNull.null) ? nil : color;
     objc_setAssociatedObject(stock, kEHPassBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(stock, kEHPassTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(button, kEHPassStockKey, nil, OBJC_ASSOCIATION_ASSIGN);
@@ -185,10 +180,8 @@ static void EHInjectPassButton(UIView *button) {
         objc_setAssociatedObject(stock, kEHPassBgKey, stock.backgroundColor ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGFloat radius = MIN(CGRectGetWidth(stock.bounds), CGRectGetHeight(stock.bounds)) * 0.5;
     if (plainFill) {
-        stock.backgroundColor = UIColor.clearColor;
-        stock.alpha = 1.0;   // iOS 12 stock fill has alpha 0.15; set to 1.0 so glass shows
+        stock.backgroundColor = UIColor.clearColor;   // the stock fill would sit under the glass
         stock.layer.cornerRadius = radius;
-        stock.layer.masksToBounds = YES;
     }
 
     UIView *glass = EHInstall(stock, @"Passcode", radius);
@@ -216,271 +209,299 @@ static void EHPassHighlight(UIView *button, BOOL highlighted) {
         UIView *stock = objc_getAssociatedObject(button, kEHPassStockKey);
         UIView *tint = stock ? objc_getAssociatedObject(stock, kEHPassTintKey) : nil;
         if (!stock || !tint) return;
-if ([NSStringFromClass(stock.class) isEqualToString:@"UIView"]) {
-stock.backgroundColor = UIColor.clearColor;
-stock.alpha = 1.0;   // prevent iOS from resetting alpha back to 0.15 on tap
+        UIView *visual = EHPassVisual(stock);
+        [UIView animateWithDuration:0.3 delay:0
+             usingSpringWithDamping:0.65 initialSpringVelocity:0.5
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            visual.transform = highlighted ? CGAffineTransformMakeScale(1.16, 1.16) : CGAffineTransformIdentity;
+            tint.backgroundColor = highlighted ? [UIColor colorWithWhite:1.0 alpha:0.55]
+                                               : [UIColor colorWithWhite:0.0 alpha:0.12];
+        } completion:nil];
+    } @catch (NSException *exception) {
+        LGLog(@"extra: highlight exception %@", exception.reason);
+    }
 }
-UIView *visual = EHPassVisual(stock);
-[UIView animateWithDuration:0.3 delay:0
-usingSpringWithDamping:0.65 initialSpringVelocity:0.5
-options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-animations:^{
-visual.transform = highlighted ? CGAffineTransformMakeScale(1.16, 1.16) : CGAffineTransformIdentity;
-tint.backgroundColor = highlighted ? [UIColor colorWithWhite:1.0 alpha:0.55]
-: [UIColor colorWithWhite:0.0 alpha:0.12];
-} completion:nil];
-} @catch (NSException *exception) {
-LGLog(@"extra: highlight exception %@", exception.reason);
-}
-}
+
 static void EHSyncPassRoot(UIView *root) {
-if (!sEHPassRoots) sEHPassRoots = [NSHashTable weakObjectsHashTable];
-[sEHPassRoots addObject:root];
-if (!LGActive()) return;
-if (!root.window) {
-for (UIView *button in sEHPassButtons.allObjects)
-if ([button isDescendantOfView:root]) EHResetPassButton(button);
-return;
+    if (!sEHPassRoots) sEHPassRoots = [NSHashTable weakObjectsHashTable];
+    [sEHPassRoots addObject:root];
+    if (!LGActive()) return;
+    if (!root.window) {
+        for (UIView *button in sEHPassButtons.allObjects)
+            if ([button isDescendantOfView:root]) EHResetPassButton(button);
+        return;
+    }
+    LGDumpOnce(root, [@"passcode root " stringByAppendingString:NSStringFromClass(root.class)]);
+    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+    EHCollectPadButtons(root, 0, buttons);
+    static NSUInteger lastCount = NSNotFound;
+    if (buttons.count != lastCount) { lastCount = buttons.count; LGLog(@"extra: passcode root found %lu buttons", (unsigned long)buttons.count); }
+    for (UIView *button in buttons) EHInjectPassButton(button);
 }
-LGDumpOnce(root, [@"passcode root " stringByAppendingString:NSStringFromClass(root.class)]);
-NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-EHCollectPadButtons(root, 0, buttons);
-static NSUInteger lastCount = NSNotFound;
-if (buttons.count != lastCount) { lastCount = buttons.count; LGLog(@"extra: passcode root found %lu buttons", (unsigned long)buttons.count); }
-for (UIView *button in buttons) EHInjectPassButton(button);
-}
+
 %group EHPassRootA
 %hook SBUIPasscodeLockViewBase
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
 %end
 %end
+
 %group EHPassRootB
 %hook SBUIPasscodeLockViewWithKeypad
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassRoot); }
 %end
 %end
+
 %group EHPassBtnA
 %hook SBPasscodeNumberPadButton
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
 %end
 %end
+
 %group EHPassBtnB
 %hook TPNumberPadButton
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
 %end
 %end
+
 %group EHPassBtnC
 %hook SBUIPasscodeLockNumberPadButton
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
 %end
 %end
+
 %group EHPassBtnD
 %hook SBUIPasscodeNumberPadButton
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
-(void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncPassButton); }
+- (void)setHighlighted:(BOOL)highlighted { %orig; EHRun((UIView *)self, EHSyncPassButton); EHPassHighlight((UIView *)self, highlighted); }
 %end
 %end
+
 #pragma mark - keyboard background
+
 // iOS 12 log: UIKBBackdropView (a UIVisualEffectView) inside UIKBInputBackdropView, 320 wide.
 // The same class is used for the small key-popup bubbles (102x114), which are left alone.
 static BOOL EHIsKeyboardBackdrop(UIView *view) {
-return [NSStringFromClass(view.class) isEqualToString:@"UIKBBackdropView"] && view.window && view.superview &&
-CGRectGetWidth(view.bounds) >= 200.0 && CGRectGetHeight(view.bounds) >= 20.0;
+    return [NSStringFromClass(view.class) isEqualToString:@"UIKBBackdropView"] && view.window && view.superview &&
+           CGRectGetWidth(view.bounds) >= 200.0 && CGRectGetHeight(view.bounds) >= 20.0;
 }
+
 static void EHSyncKeyboard(UIView *stock) {
-if (!sEHKeyboardBackdrops) sEHKeyboardBackdrops = [NSHashTable weakObjectsHashTable];
-[sEHKeyboardBackdrops addObject:stock];
-if (!LGActive()) return;
-if (!EHIsKeyboardBackdrop(stock) || !LGHostEnabled(@"Keyboard")) { EHRemove(stock); return; }
-LGDumpOnce(stock, @"UIKBBackdropView");
-EHInstall(stock, @"Keyboard", 0.0);
+    if (!sEHKeyboardBackdrops) sEHKeyboardBackdrops = [NSHashTable weakObjectsHashTable];
+    [sEHKeyboardBackdrops addObject:stock];
+    if (!LGActive()) return;
+    if (!EHIsKeyboardBackdrop(stock) || !LGHostEnabled(@"Keyboard")) { EHRemove(stock); return; }
+    LGDumpOnce(stock, @"UIKBBackdropView");
+    EHInstall(stock, @"Keyboard", 0.0);
 }
+
 %group EHKB
 %hook UIKBBackdropView
-(void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
-(void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
-(void)setFrame:(CGRect)frame { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
-(void)setAlpha:(CGFloat)alpha {
-%orig;
-UIView *container = objc_getAssociatedObject(self, kEHContainerKey);
-if (container) container.alpha = alpha;   // follow the stock fade
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
+- (void)setFrame:(CGRect)frame { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
+- (void)setAlpha:(CGFloat)alpha {
+    %orig;
+    UIView *container = objc_getAssociatedObject(self, kEHContainerKey);
+    if (container) container.alpha = alpha;   // follow the stock fade
 }
-(void)setHidden:(BOOL)hidden {
-if ([objc_getAssociatedObject(self, kEHSuppressHiddenKey) boolValue]) { %orig; return; }
-objc_setAssociatedObject(self, kEHRequestedHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-UIView *container = objc_getAssociatedObject(self, kEHContainerKey);
-if (container) { container.hidden = hidden; %orig(YES); return; }   // we own the visible part
-%orig;
+- (void)setHidden:(BOOL)hidden {
+    if ([objc_getAssociatedObject(self, kEHSuppressHiddenKey) boolValue]) { %orig; return; }
+    objc_setAssociatedObject(self, kEHRequestedHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *container = objc_getAssociatedObject(self, kEHContainerKey);
+    if (container) { container.hidden = hidden; %orig(YES); return; }   // we own the visible part
+    %orig;
 }
 %end
 %end
+
 #pragma mark - alerts (UIAlertController, alert style)
+
 static UIView *EHFindByPrefix(UIView *view, NSString *prefix, NSUInteger depth) {
-if (!view || depth > 10) return nil;
-if ([NSStringFromClass(view.class) hasPrefix:prefix]) return view;
-for (UIView *sub in view.subviews) {
-UIView *match = EHFindByPrefix(sub, prefix, depth + 1);
-if (match) return match;
+    if (!view || depth > 10) return nil;
+    if ([NSStringFromClass(view.class) hasPrefix:prefix]) return view;
+    for (UIView *sub in view.subviews) {
+        UIView *match = EHFindByPrefix(sub, prefix, depth + 1);
+        if (match) return match;
+    }
+    return nil;
 }
-return nil;
-}
+
 // stock blur effect views inside the alert (not our own container)
 static void EHCollectBlurViews(UIView *root, UIView *skip, NSMutableArray<UIVisualEffectView *> *out) {
-for (UIView *sub in root.subviews) {
-if (sub == skip) continue;
-if ([sub isKindOfClass:UIVisualEffectView.class]) {
-UIVisualEffectView *effectView = (UIVisualEffectView *)sub;
-if ([effectView.effect isKindOfClass:UIBlurEffect.class] && CGRectGetWidth(effectView.bounds) >= 100.0)
-[out addObject:effectView];
+    for (UIView *sub in root.subviews) {
+        if (sub == skip) continue;
+        if ([sub isKindOfClass:UIVisualEffectView.class]) {
+            UIVisualEffectView *effectView = (UIVisualEffectView *)sub;
+            if ([effectView.effect isKindOfClass:UIBlurEffect.class] && CGRectGetWidth(effectView.bounds) >= 100.0)
+                [out addObject:effectView];
+        }
+        EHCollectBlurViews(sub, skip, out);
+    }
 }
-EHCollectBlurViews(sub, skip, out);
-}
-}
+
 static void EHAlertRemove(UIAlertController *controller) {
-UIView *container = objc_getAssociatedObject(controller, kEHAlertContainerKey);
-if (container) {
-LGRemoveGlass(container);
-[container removeFromSuperview];
-objc_setAssociatedObject(controller, kEHAlertContainerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *container = objc_getAssociatedObject(controller, kEHAlertContainerKey);
+    if (container) {
+        LGRemoveGlass(container);
+        [container removeFromSuperview];
+        objc_setAssociatedObject(controller, kEHAlertContainerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
+    for (UIView *view in hidden.allObjects) view.hidden = NO;
+    objc_setAssociatedObject(controller, kEHAlertHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
-for (UIView *view in hidden.allObjects) view.hidden = NO;
-objc_setAssociatedObject(controller, kEHAlertHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
+
 static void EHAlertInstall(UIAlertController *controller) {
-if (!LGActive()) return;
-if (controller.preferredStyle != UIAlertControllerStyleAlert || !controller.isViewLoaded ||
-!LGHostEnabled(@"Alerts")) { EHAlertRemove(controller); return; }
-UIView *root = controller.view;
-if (!root.window) return;
-UIView *container = objc_getAssociatedObject(controller, kEHAlertContainerKey);
-NSMutableArray<UIVisualEffectView *> *blurs = [NSMutableArray array];
-EHCollectBlurViews(root, container, blurs);
-// the alert box: the phone chrome view, else the action group view, else whatever holds the stock blur
-UIView *chrome = EHFindByPrefix(root, @"_UIAlertControllerPhoneTVMacView", 0)
-?: EHFindByPrefix(root, @"_UIAlertControllerInterfaceActionGroupView", 0)
-?: blurs.firstObject.superview;
-if (!chrome || !chrome.window || CGRectIsEmpty(chrome.bounds)) { LGDumpOnce(root, @"alert (no chrome found)"); return; }
-LGDumpOnce(root, @"alert");
-if (!container) {
-container = [[UIView alloc] initWithFrame:chrome.bounds];
-container.userInteractionEnabled = NO;
-container.backgroundColor = UIColor.clearColor;
-container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-objc_setAssociatedObject(controller, kEHAlertContainerKey, container, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!LGActive()) return;
+    if (controller.preferredStyle != UIAlertControllerStyleAlert || !controller.isViewLoaded ||
+        !LGHostEnabled(@"Alerts")) { EHAlertRemove(controller); return; }
+    UIView *root = controller.view;
+    if (!root.window) return;
+
+    UIView *container = objc_getAssociatedObject(controller, kEHAlertContainerKey);
+    NSMutableArray<UIVisualEffectView *> *blurs = [NSMutableArray array];
+    EHCollectBlurViews(root, container, blurs);
+
+    // the alert box: the phone chrome view, else the action group view, else whatever holds the stock blur
+    UIView *chrome = EHFindByPrefix(root, @"_UIAlertControllerPhoneTVMacView", 0)
+                  ?: EHFindByPrefix(root, @"_UIAlertControllerInterfaceActionGroupView", 0)
+                  ?: blurs.firstObject.superview;
+    if (!chrome || !chrome.window || CGRectIsEmpty(chrome.bounds)) { LGDumpOnce(root, @"alert (no chrome found)"); return; }
+    LGDumpOnce(root, @"alert");
+
+    if (!container) {
+        container = [[UIView alloc] initWithFrame:chrome.bounds];
+        container.userInteractionEnabled = NO;
+        container.backgroundColor = UIColor.clearColor;
+        container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(controller, kEHAlertContainerKey, container, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (container.superview != chrome) [chrome insertSubview:container atIndex:0];
+    if (!CGRectEqualToRect(container.frame, chrome.bounds)) container.frame = chrome.bounds;
+    CGFloat radius = chrome.layer.cornerRadius > 0.5 ? chrome.layer.cornerRadius : 13.0;
+    if (!LGInstallGlass(container, @"Alerts", radius)) { EHAlertRemove(controller); return; }
+
+    // hide the stock blur's backdrop + tint layers, keep its content view (labels may live there)
+    NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
+    if (!hidden) {
+        hidden = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(controller, kEHAlertHiddenKey, hidden, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIVisualEffectView *effectView in blurs) {
+        for (UIView *sub in effectView.subviews) {
+            if (sub == effectView.contentView || sub.hidden) continue;
+            sub.hidden = YES;
+            [hidden addObject:sub];
+        }
+    }
 }
-if (container.superview != chrome) [chrome insertSubview:container atIndex:0];
-if (!CGRectEqualToRect(container.frame, chrome.bounds)) container.frame = chrome.bounds;
-CGFloat radius = chrome.layer.cornerRadius > 0.5 ? chrome.layer.cornerRadius : 13.0;
-if (!LGInstallGlass(container, @"Alerts", radius)) { EHAlertRemove(controller); return; }
-// hide the stock blur's backdrop + tint layers, keep its content view (labels may live there)
-NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
-if (!hidden) {
-hidden = [NSHashTable weakObjectsHashTable];
-objc_setAssociatedObject(controller, kEHAlertHiddenKey, hidden, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-for (UIVisualEffectView *effectView in blurs) {
-for (UIView *sub in effectView.subviews) {
-if (sub == effectView.contentView || sub.hidden) continue;
-sub.hidden = YES;
-[hidden addObject:sub];
-}
-}
-}
+
 static void EHAlertRun(UIAlertController *controller, BOOL install) {
-if (!controller || sEHBusy) return;
-sEHBusy = YES;
-@try {
-if (install) EHAlertInstall(controller); else EHAlertRemove(controller);
-} @catch (NSException *exception) {
-LGLog(@"extra: alert exception %@ %@", exception.name, exception.reason);
-} @finally {
-sEHBusy = NO;
+    if (!controller || sEHBusy) return;
+    sEHBusy = YES;
+    @try {
+        if (install) EHAlertInstall(controller); else EHAlertRemove(controller);
+    } @catch (NSException *exception) {
+        LGLog(@"extra: alert exception %@ %@", exception.name, exception.reason);
+    } @finally {
+        sEHBusy = NO;
+    }
 }
-}
+
 %group EHAlerts
 %hook UIAlertController
-(void)viewDidAppear:(BOOL)animated { %orig; EHAlertRun((UIAlertController *)self, YES); }
-(void)viewDidLayoutSubviews        { %orig; EHAlertRun((UIAlertController *)self, YES); }
-(void)viewDidDisappear:(BOOL)animated { %orig; EHAlertRun((UIAlertController *)self, NO); }
+- (void)viewDidAppear:(BOOL)animated { %orig; EHAlertRun((UIAlertController *)self, YES); }
+- (void)viewDidLayoutSubviews        { %orig; EHAlertRun((UIAlertController *)self, YES); }
+- (void)viewDidDisappear:(BOOL)animated { %orig; EHAlertRun((UIAlertController *)self, NO); }
 %end
 %end
+
 #pragma mark - init (idempotent, retried when frameworks load late)
+
 static BOOL sInitRootA, sInitRootB, sInitBtnA, sInitBtnB, sInitBtnC, sInitBtnD, sImageHook, sInitKB, sInitAlerts;
+
 static void EHLogClasses(NSString *when) {
-unsigned int count = 0;
-Class *classes = objc_copyClassList(&count);
-NSMutableArray<NSString *> *names = [NSMutableArray array];
-for (unsigned int i = 0; i < count && names.count < 100; i++) {
-NSString *name = NSStringFromClass(classes[i]);
-if ([name rangeOfString:@"NumberPad"].location != NSNotFound ||
-[name rangeOfString:@"PasscodeLock"].location != NSNotFound ||
-[name hasPrefix:@"UIKBInput"] || [name hasPrefix:@"UIKBBackdrop"] ||
-[name hasPrefix:@"_UIAlertController"] || [name hasPrefix:@"_UIInterfaceActionGroup"])
-[names addObject:name];
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (unsigned int i = 0; i < count && names.count < 100; i++) {
+        NSString *name = NSStringFromClass(classes[i]);
+        if ([name rangeOfString:@"NumberPad"].location != NSNotFound ||
+            [name rangeOfString:@"PasscodeLock"].location != NSNotFound ||
+            [name hasPrefix:@"UIKBInput"] || [name hasPrefix:@"UIKBBackdrop"] ||
+            [name hasPrefix:@"_UIAlertController"] || [name hasPrefix:@"_UIInterfaceActionGroup"])
+            [names addObject:name];
+    }
+    free(classes);
+    [names sortUsingSelector:@selector(compare:)];
+    LGLog(@"extra classes (%@): %@", when, [names componentsJoinedByString:@", "]);
 }
-free(classes);
-[names sortUsingSelector:@selector(compare:)];
-LGLog(@"extra classes (%@): %@", when, [names componentsJoinedByString:@", "]);
-}
+
 static void EHInitPasscode(void) {
-if (!sEHIsSpringBoard) return;
-if (!sInitRootA && NSClassFromString(@"SBUIPasscodeLockViewBase"))        { sInitRootA = YES; %init(EHPassRootA); }
-if (!sInitRootB && NSClassFromString(@"SBUIPasscodeLockViewWithKeypad"))  { sInitRootB = YES; %init(EHPassRootB); }
-if (!sInitBtnA && NSClassFromString(@"SBPasscodeNumberPadButton"))        { sInitBtnA = YES; %init(EHPassBtnA); }
-if (!sInitBtnB && NSClassFromString(@"TPNumberPadButton"))                { sInitBtnB = YES; %init(EHPassBtnB); }
-if (!sInitBtnC && NSClassFromString(@"SBUIPasscodeLockNumberPadButton"))  { sInitBtnC = YES; %init(EHPassBtnC); }
-if (!sInitBtnD && NSClassFromString(@"SBUIPasscodeNumberPadButton"))      { sInitBtnD = YES; %init(EHPassBtnD); }
-LGLog(@"extra passcode init: rootA=%d rootB=%d btnA=%d btnB=%d btnC=%d btnD=%d",
-sInitRootA, sInitRootB, sInitBtnA, sInitBtnB, sInitBtnC, sInitBtnD);
+    if (!sEHIsSpringBoard) return;
+    if (!sInitRootA && NSClassFromString(@"SBUIPasscodeLockViewBase"))        { sInitRootA = YES; %init(EHPassRootA); }
+    if (!sInitRootB && NSClassFromString(@"SBUIPasscodeLockViewWithKeypad"))  { sInitRootB = YES; %init(EHPassRootB); }
+    if (!sInitBtnA && NSClassFromString(@"SBPasscodeNumberPadButton"))        { sInitBtnA = YES; %init(EHPassBtnA); }
+    if (!sInitBtnB && NSClassFromString(@"TPNumberPadButton"))                { sInitBtnB = YES; %init(EHPassBtnB); }
+    if (!sInitBtnC && NSClassFromString(@"SBUIPasscodeLockNumberPadButton"))  { sInitBtnC = YES; %init(EHPassBtnC); }
+    if (!sInitBtnD && NSClassFromString(@"SBUIPasscodeNumberPadButton"))      { sInitBtnD = YES; %init(EHPassBtnD); }
+    LGLog(@"extra passcode init: rootA=%d rootB=%d btnA=%d btnB=%d btnC=%d btnD=%d",
+          sInitRootA, sInitRootB, sInitBtnA, sInitBtnB, sInitBtnC, sInitBtnD);
 }
+
 static void EHImageAdded(const struct mach_header *header, intptr_t slide) {
-Dl_info info;
-if (!dladdr(header, &info) || !info.dli_fname) return;
-if (strstr(info.dli_fname, "TelephonyUI") || strstr(info.dli_fname, "SpringBoardUIServices"))
-dispatch_async(dispatch_get_main_queue(), ^{ EHInitPasscode(); });
+    Dl_info info;
+    if (!dladdr(header, &info) || !info.dli_fname) return;
+    if (strstr(info.dli_fname, "TelephonyUI") || strstr(info.dli_fname, "SpringBoardUIServices"))
+        dispatch_async(dispatch_get_main_queue(), ^{ EHInitPasscode(); });
 }
+
 static void EHRelayoutTracked(void) {
-for (UIView *view in sEHKeyboardBackdrops.allObjects) if (view.window) [view setNeedsLayout];
-for (UIView *view in sEHPassRoots.allObjects) if (view.window) [view setNeedsLayout];
+    for (UIView *view in sEHKeyboardBackdrops.allObjects) if (view.window) [view setNeedsLayout];
+    for (UIView *view in sEHPassRoots.allObjects) if (view.window) [view setNeedsLayout];
 }
+
 %ctor {
-@autoreleasepool {
-NSBundle *main = NSBundle.mainBundle;
-NSString *bundleID = main.bundleIdentifier;
-if (!bundleID || ![main.bundlePath hasSuffix:@".app"]) return;            // apps + SpringBoard, no daemons/extensions
-if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 12) return;
-if (LGKillSwitchPresent()) return;
-if (!LGPrefBool(@"Global.Enabled", YES)) return;
-if (!LGGlassSupported()) return;
-sEHIsSpringBoard = [bundleID isEqualToString:@"com.apple.springboard"];
-if (LGHostEnabled(@"Keyboard") && NSClassFromString(@"UIKBBackdropView")) { sInitKB = YES; %init(EHKB); }
-if (LGHostEnabled(@"Alerts") && NSClassFromString(@"UIAlertController"))  { sInitAlerts = YES; %init(EHAlerts); }
-if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
-EHInitPasscode();
-if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
-}
-LGLog(@"extra loaded in %@ (keyboard=%d alerts=%d)", bundleID, sInitKB, sInitAlerts);
-BOOL springBoard = sEHIsSpringBoard;
-NSTimeInterval delay = springBoard ? 3.0 : 1.0;
-dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-LGSetActive(YES);
-EHRelayoutTracked();
-if (springBoard) {
-EHLogClasses(@"at activation");
-dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-EHInitPasscode();
-});
-}
-});
-}
+    @autoreleasepool {
+        NSBundle *main = NSBundle.mainBundle;
+        NSString *bundleID = main.bundleIdentifier;
+        if (!bundleID || ![main.bundlePath hasSuffix:@".app"]) return;            // apps + SpringBoard, no daemons/extensions
+        if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 12) return;
+        if (LGKillSwitchPresent()) return;
+        if (!LGPrefBool(@"Global.Enabled", YES)) return;
+        if (!LGGlassSupported()) return;
+
+        sEHIsSpringBoard = [bundleID isEqualToString:@"com.apple.springboard"];
+
+        if (LGHostEnabled(@"Keyboard") && NSClassFromString(@"UIKBBackdropView")) { sInitKB = YES; %init(EHKB); }
+        if (LGHostEnabled(@"Alerts") && NSClassFromString(@"UIAlertController"))  { sInitAlerts = YES; %init(EHAlerts); }
+        if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
+            EHInitPasscode();
+            if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
+        }
+        LGLog(@"extra loaded in %@ (keyboard=%d alerts=%d)", bundleID, sInitKB, sInitAlerts);
+
+        BOOL springBoard = sEHIsSpringBoard;
+        NSTimeInterval delay = springBoard ? 3.0 : 1.0;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            LGSetActive(YES);
+            EHRelayoutTracked();
+            if (springBoard) {
+                EHLogClasses(@"at activation");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    EHInitPasscode();
+                });
+            }
+        });
+    }
 }
