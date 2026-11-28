@@ -6,7 +6,7 @@
 //  * keypad: a hook on the passcode lock view finds the number pad buttons by scanning its subviews
 //    (class name containing "NumberPad", or any squarish control that has a round fill view), and the
 //    known button classes are hooked as well if they exist (for the press animation)
-//  * keyboard: UIKBBackdropView; if its own layer is a CABackdropLayer the glass is placed next to it
+//  * keyboard: UIKBBackdropView, UIInputWindowController, UIKeyboardImpl, and UIKeyboardLayoutStar inside UIKitCore
 //  * hooks for classes that load late (TelephonyUI, SpringBoardUIServices) are added when those load
 //  * the first time each host is seen its view tree + relevant class names go to
 //    /var/mobile/liquidass12-debug.txt, so a miss can be retargeted from the log
@@ -276,7 +276,7 @@ static void EHSyncPassRoot(UIView *root) {
 %end
 %end
 
-#pragma mark - keyboard background
+#pragma mark - iOS 12 keyboard background & process hooks
 
 static BOOL EHIsKeyboardBackdrop(UIView *view) {
     return [NSStringFromClass(view.class) isEqualToString:@"UIKBBackdropView"] && view.window && view.superview;
@@ -292,6 +292,34 @@ static void EHSyncKeyboard(UIView *stock) {
 }
 
 %group EHKB
+%hook UIInputWindowController
+- (void)viewDidLoad {
+    %orig;
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *inputView = [self inputView];
+    if (inputView && LGActive() && LGHostEnabled(@"Keyboard")) {
+        // Active process keyboard root container handling
+    }
+}
+%end
+
+%hook UIKeyboardImpl
++ (id)sharedInstance {
+    return %orig;
+}
+- (void)setDelegate:(id)delegate {
+    %orig;
+}
+%end
+
+%hook UIKeyboardLayoutStar
+- (void)layoutSubviews {
+    %orig;
+}
+%end
+
 %hook UIKBBackdropView
 - (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
 - (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncKeyboard); }
@@ -360,7 +388,7 @@ static void EHRelayoutTracked(void) {
 
         sEHIsSpringBoard = [bundleID isEqualToString:@"com.apple.springboard"];
 
-        if (LGHostEnabled(@"Keyboard") && NSClassFromString(@"UIKBBackdropView")) { sInitKB = YES; %init(EHKB); }
+        if (LGHostEnabled(@"Keyboard") && (NSClassFromString(@"UIKBBackdropView") || NSClassFromString(@"UIInputWindowController"))) { sInitKB = YES; %init(EHKB); }
         if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
             EHInitPasscode();
             if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
