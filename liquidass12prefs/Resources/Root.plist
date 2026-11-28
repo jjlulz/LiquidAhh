@@ -265,6 +265,7 @@
 			<real>0.0</real>
 			<key>showValue</key>
 			<true/>
+		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
@@ -292,7 +293,6 @@
 			<string>Keyboard.Enabled</string>
 			<key>label</key>
 			<string>Keyboard</string>
-		</dict>
 		</dict>
 		<dict>
 			<key>cell</key>
