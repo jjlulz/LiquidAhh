@@ -46,8 +46,8 @@ public final class GlassPanel: UIView {
         visibilityTimer?.invalidate()
         visibilityTimer = nil
         if window != nil {
-            // re-check visibility twice a second so hidden windows / faded views stop drawing
-            visibilityTimer = Timer.scheduledTimer(timeInterval: 0.5, target: self,
+            // re-check visibility often so hidden windows / faded views / scrolled-off cells stop drawing
+            visibilityTimer = Timer.scheduledTimer(timeInterval: 0.2, target: self,
                                                    selector: #selector(visibilityTick),
                                                    userInfo: nil, repeats: true)
         }
@@ -60,7 +60,13 @@ public final class GlassPanel: UIView {
 
     private func updatePaused() {
         var visible = window != nil && !bounds.isEmpty
-        if visible, let window, window.isHidden || window.alpha < 0.01 { visible = false }
+        if visible, let window {
+            if window.isHidden || window.alpha < 0.01 {
+                visible = false
+            } else if !convert(bounds, to: window).intersects(window.bounds) {
+                visible = false        // scrolled off screen (long notification list)
+            }
+        }
         var view: UIView? = self
         while visible, let current = view {
             if current.isHidden || current.alpha < 0.01 { visible = false }
