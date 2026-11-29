@@ -99,7 +99,7 @@ static void LGSyncPlatter(UIView *host) {
     UIView *background = LGFindView(host, @[@"backgroundMaterialView", @"backgroundView", @"materialView"]);
     if (!host.window) { LGRemoveGlass(background); return; }
     BOOL banner = LGIsBanner(host);
-    LGDumpOnce(host, banner ? @"PLPlatterView(banner)" : @"PLPlatterView(list)");
+    LGDumpOnce(host, [(banner ? @"platter banner " : @"platter list ") stringByAppendingString:NSStringFromClass(host.class)]);
     if (!background) { LGLog(@"platter: no background view found"); return; }
     LGInstallGlass(background, banner ? @"Banner" : @"Notification",
                    LGRadius(background, LGRadius(host, 13.0)));
