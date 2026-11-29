@@ -224,31 +224,35 @@ static CGFloat LGScaleForSize(CGSize size) {
 
 static BOOL sMetalReady;
 static NSString *const kLGKDir = @"/Library/PreferenceBundles/LiquidAss12Prefs.bundle/LGK";
-static const NSUInteger kMaxLiveMetal = 6;   // each one is a 30 fps Metal view
+static const NSUInteger kMaxLiveMetal = 12;   // each one is a 20-30 fps Metal view
 
 BOOL LGMetalPrepare(void) {
     static BOOL done;
     if (done) return sMetalReady;
     done = YES;
+    // the crash marker is a SpringBoard safety net; apps must not touch it (several processes share the file)
+    BOOL springBoard = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"];
     @try {
         if (!LGPrefBool(@"Metal.Enabled", YES)) { LGLog(@"metal: off by preference"); return NO; }
         if (!LGMetalAllowed()) { LGLog(@"metal: off by safety flag (/var/mobile/liquidass12-nometal)"); return NO; }
         NSString *dylib = [kLGKDir stringByAppendingPathComponent:@"LGKCore.dylib"];
         if (![NSFileManager.defaultManager fileExistsAtPath:dylib]) { LGLog(@"metal: LGKCore.dylib not installed"); return NO; }
 
-        LGMetalMarkerSet();   // if SpringBoard dies before the marker is cleared, Metal turns itself off next launch
+        if (springBoard) LGMetalMarkerSet();   // if SpringBoard dies before the marker is cleared, Metal turns itself off next launch
         void *handle = dlopen(dylib.fileSystemRepresentation, RTLD_NOW);
-        if (!handle) { LGLog(@"metal: dlopen failed: %s", dlerror()); LGMetalMarkerClear(); return NO; }
+        if (!handle) { LGLog(@"metal: dlopen failed: %s", dlerror()); if (springBoard) LGMetalMarkerClear(); return NO; }
         Class core = NSClassFromString(@"LGKCore");
-        if (!core || !NSClassFromString(@"LGKGlassPanel")) { LGLog(@"metal: classes missing"); LGMetalMarkerClear(); return NO; }
+        if (!core || !NSClassFromString(@"LGKGlassPanel")) { LGLog(@"metal: classes missing"); if (springBoard) LGMetalMarkerClear(); return NO; }
         ((void (*)(Class, SEL, NSString *))objc_msgSend)(core, NSSelectorFromString(@"configureWithResourceDirectory:"), kLGKDir);
         BOOL ok = ((BOOL (*)(Class, SEL))objc_msgSend)(core, NSSelectorFromString(@"isAvailable"));
-        LGLog(@"metal: available=%d", ok);
-        if (!ok) { LGMetalMarkerClear(); return NO; }
+        LGLog(@"metal: available=%d in %@", ok, NSBundle.mainBundle.bundleIdentifier);
+        if (!ok) { if (springBoard) LGMetalMarkerClear(); return NO; }
         sMetalReady = YES;
+        if (springBoard)   // survived its first seconds: the marker is no longer needed
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ LGMetalMarkerClear(); });
     } @catch (NSException *exception) {
         LGLog(@"metal: exception %@ %@", exception.name, exception.reason);
-        LGMetalMarkerClear();
+        if (springBoard) LGMetalMarkerClear();
         sMetalReady = NO;
     }
     return sMetalReady;
@@ -256,9 +260,9 @@ BOOL LGMetalPrepare(void) {
 
 static BOOL LGUseMetal(NSString *prefix) {
     if (!sMetalReady || !LGPrefBool(@"Metal.Enabled", YES)) return NO;
-    // folder icons stay on the cheap blur by default: up to ~16 of them per page
+    // defaults: one-off big surfaces get Metal; many small ones (folder icons, keypad buttons) stay on the cheap blur
     BOOL fallback = [prefix isEqualToString:@"Dock"] || [prefix isEqualToString:@"Banner"] ||
-                    [prefix isEqualToString:@"OpenFolder"];
+                    [prefix isEqualToString:@"OpenFolder"] || [prefix isEqualToString:@"Notification"];
     return LGPrefBool([prefix stringByAppendingString:@".Metal"], fallback);
 }
 
@@ -284,6 +288,10 @@ static BOOL LGUseMetal(NSString *prefix) {
     if (![_panel isKindOfClass:UIView.class]) return nil;
     _panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self addSubview:_panel];
+    if ([prefix isEqualToString:@"Notification"]) {   // a list can hold many: draw them a bit slower
+        SEL fps = NSSelectorFromString(@"setFramesPerSecond:");
+        if ([_panel respondsToSelector:fps]) ((void (*)(id, SEL, NSInteger))objc_msgSend)(_panel, fps, 20);
+    }
     return self;
 }
 
