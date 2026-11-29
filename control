@@ -1,6 +1,6 @@
 Package: com.jjlulz.liquidass12
 Name: Liquid (Gl)ass 12
-Version: 0.8b
+Version: 0.08b
 Architecture: iphoneos-arm
 Description: Glass-style blur for the dock, folders and banners and some other stuff on iOS 12 (port of dylv's Liquid (Gl)ass)
 Maintainer: jjlulz
