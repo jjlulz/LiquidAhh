@@ -30,6 +30,7 @@ static void *kEHPassBgKey = &kEHPassBgKey;
 static void *kEHPassTintKey = &kEHPassTintKey;
 static void *kEHAlertContainerKey = &kEHAlertContainerKey;
 static void *kEHAlertHiddenKey = &kEHAlertHiddenKey;
+static void *kEHAlertPillKey = &kEHAlertPillKey;
 
 static void EHRun(UIView *view, void (*work)(UIView *)) {
     if (!view || sEHBusy) return;
@@ -325,6 +326,11 @@ static void EHSyncKeyboard(UIView *stock) {
 %end
 
 #pragma mark - alerts (UIAlertController, alert style)
+// Look: large rounded glass card, left-aligned bold title + message, pill buttons side by side
+// (preferred / cancel action = blue pill with white text, others = grey pill, destructive = red text).
+// Matching of buttons to UIAlertActions is done by title text, so it does not depend on private classes.
+
+static const CGFloat kEHAlertRadius = 35.0;
 
 static UIView *EHFindByPrefix(UIView *view, NSString *prefix, NSUInteger depth) {
     if (!view || depth > 10) return nil;
@@ -334,6 +340,29 @@ static UIView *EHFindByPrefix(UIView *view, NSString *prefix, NSUInteger depth) 
         if (match) return match;
     }
     return nil;
+}
+
+static void EHCollectByPrefix(UIView *root, NSString *prefix, NSMutableArray<UIView *> *out) {
+    for (UIView *sub in root.subviews) {
+        if ([NSStringFromClass(sub.class) hasPrefix:prefix]) { [out addObject:sub]; continue; }
+        EHCollectByPrefix(sub, prefix, out);
+    }
+}
+
+static void EHCollectLabels(UIView *root, UIView *skip, NSMutableArray<UILabel *> *out) {
+    for (UIView *sub in root.subviews) {
+        if (sub == skip) continue;
+        if ([sub isKindOfClass:UILabel.class]) [out addObject:(UILabel *)sub];
+        EHCollectLabels(sub, skip, out);
+    }
+}
+
+static void EHCollectSeparators(UIView *root, UIView *skip, NSMutableArray<UIView *> *out) {
+    for (UIView *sub in root.subviews) {
+        if (sub == skip) continue;
+        if ([NSStringFromClass(sub.class) rangeOfString:@"Separator"].location != NSNotFound) { [out addObject:sub]; continue; }
+        EHCollectSeparators(sub, skip, out);
+    }
 }
 
 // stock blur effect views inside the alert (not our own container)
@@ -349,6 +378,36 @@ static void EHCollectBlurViews(UIView *root, UIView *skip, NSMutableArray<UIVisu
     }
 }
 
+static void EHContinuousCorners(CALayer *layer) {
+    if ([layer respondsToSelector:NSSelectorFromString(@"setContinuousCorners:")])
+        @try { [layer setValue:@YES forKey:@"continuousCorners"]; } @catch (__unused NSException *e) {}
+}
+
+// deeper dump than LGDumpOnce: alerts need ~8 levels to show actions and labels
+static void EHDumpAlertTree(UIView *view, NSUInteger depth, NSMutableString *out) {
+    NSString *indent = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+    NSString *extra = @"";
+    if ([view isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)view;
+        extra = [NSString stringWithFormat:@" text=\"%@\" font=%.1f align=%ld", label.text, label.font.pointSize, (long)label.textAlignment];
+    }
+    [out appendFormat:@"%@%@ frame=%@ hidden=%d alpha=%.2f layer=%@ r=%.1f%@\n", indent, NSStringFromClass(view.class),
+        NSStringFromCGRect(view.frame), view.hidden, view.alpha, NSStringFromClass(view.layer.class),
+        view.layer.cornerRadius, extra];
+    if (depth >= 9) return;
+    for (UIView *sub in view.subviews) EHDumpAlertTree(sub, depth + 1, out);
+}
+
+static void EHDumpAlertOnce(UIView *root, NSString *tag) {
+    static NSMutableSet<NSString *> *done;
+    if (!done) done = [NSMutableSet set];
+    if ([done containsObject:tag]) return;
+    [done addObject:tag];
+    NSMutableString *out = [NSMutableString stringWithFormat:@"--- dump %@ ---\n", tag];
+    EHDumpAlertTree(root, 0, out);
+    LGLog(@"%@", out);
+}
+
 static void EHAlertRemove(UIAlertController *controller) {
     UIView *container = objc_getAssociatedObject(controller, kEHAlertContainerKey);
     if (container) {
@@ -359,6 +418,81 @@ static void EHAlertRemove(UIAlertController *controller) {
     NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
     for (UIView *view in hidden.allObjects) view.hidden = NO;
     objc_setAssociatedObject(controller, kEHAlertHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// texts, separators and button pills
+static void EHAlertStyleContent(UIAlertController *controller, UIView *chrome, UIView *container,
+                                NSHashTable<UIView *> *hidden) {
+    NSMutableArray<UIView *> *reps = [NSMutableArray array];
+    EHCollectByPrefix(chrome, @"_UIInterfaceActionCustomViewRepresentationView", reps);
+    if (!reps.count) EHCollectByPrefix(chrome, @"_UIAlertControllerActionView", reps);
+
+    NSMutableArray<UIView *> *separators = [NSMutableArray array];
+    EHCollectSeparators(chrome, container, separators);
+    for (UIView *separator in separators) {
+        if (separator.hidden) continue;
+        separator.hidden = YES;
+        [hidden addObject:separator];
+    }
+
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    EHCollectLabels(chrome, container, labels);
+
+    // header texts: labels that are not inside an action button
+    NSMutableArray<UILabel *> *header = [NSMutableArray array];
+    for (UILabel *label in labels) {
+        BOOL inAction = NO;
+        for (UIView *rep in reps) if ([label isDescendantOfView:rep]) { inAction = YES; break; }
+        if (!inAction && label.text.length) [header addObject:label];
+    }
+    [header sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
+        CGFloat ya = [a.superview convertPoint:a.frame.origin toView:chrome].y;
+        CGFloat yb = [b.superview convertPoint:b.frame.origin toView:chrome].y;
+        return ya < yb ? NSOrderedAscending : (ya > yb ? NSOrderedDescending : NSOrderedSame);
+    }];
+    for (NSUInteger i = 0; i < header.count; i++) {
+        UILabel *label = header[i];
+        label.textAlignment = NSTextAlignmentLeft;
+        label.font = (i == 0) ? [UIFont systemFontOfSize:18.0 weight:UIFontWeightBold]
+                              : [UIFont systemFontOfSize:15.0 weight:UIFontWeightRegular];
+    }
+
+    // buttons: preferred action, else the cancel action, else the first one, gets the blue pill
+    UIAlertAction *prominent = controller.preferredAction;
+    if (!prominent) for (UIAlertAction *action in controller.actions)
+        if (action.style == UIAlertActionStyleCancel) { prominent = action; break; }
+    if (!prominent) prominent = controller.actions.firstObject;
+
+    for (UIView *rep in reps) {
+        UILabel *label = nil;
+        for (UILabel *candidate in labels) if ([candidate isDescendantOfView:rep]) { label = candidate; break; }
+        UIAlertAction *action = nil;
+        if (label.text.length) for (UIAlertAction *candidate in controller.actions)
+            if ([candidate.title isEqualToString:label.text]) { action = candidate; break; }
+        BOOL isProminent = action && action == prominent;
+        BOOL destructive = action.style == UIAlertActionStyleDestructive;
+
+        UIView *pill = objc_getAssociatedObject(rep, kEHAlertPillKey);
+        if (!pill) {
+            pill = [[UIView alloc] initWithFrame:rep.bounds];
+            pill.userInteractionEnabled = NO;
+            objc_setAssociatedObject(rep, kEHAlertPillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (pill.superview != rep) [rep insertSubview:pill atIndex:0];
+        CGRect pillFrame = CGRectInset(rep.bounds, 8.0, 6.0);
+        if (!CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
+        pill.layer.cornerRadius = CGRectGetHeight(pillFrame) / 2.0;
+        EHContinuousCorners(pill.layer);
+        pill.backgroundColor = isProminent ? [UIColor colorWithRed:0.23 green:0.51 blue:0.96 alpha:1.0]
+                                           : [UIColor colorWithWhite:0.5 alpha:0.22];
+        if (label) {
+            label.textAlignment = NSTextAlignmentCenter;
+            label.font = [UIFont systemFontOfSize:17.0 weight:isProminent ? UIFontWeightBold : UIFontWeightMedium];
+            label.textColor = isProminent ? UIColor.whiteColor
+                            : (destructive ? [UIColor colorWithRed:0.92 green:0.26 blue:0.21 alpha:1.0]
+                                           : [UIColor colorWithWhite:0.1 alpha:1.0]);
+        }
+    }
 }
 
 static void EHAlertInstall(UIAlertController *controller) {
@@ -376,8 +510,12 @@ static void EHAlertInstall(UIAlertController *controller) {
     UIView *chrome = EHFindByPrefix(root, @"_UIAlertControllerPhoneTVMacView", 0)
                   ?: EHFindByPrefix(root, @"_UIAlertControllerInterfaceActionGroupView", 0)
                   ?: blurs.firstObject.superview;
-    if (!chrome || !chrome.window || CGRectIsEmpty(chrome.bounds)) { LGDumpOnce(root, @"alert (no chrome found)"); return; }
-    LGDumpOnce(root, @"alert");
+    if (!chrome || !chrome.window || CGRectIsEmpty(chrome.bounds)) { EHDumpAlertOnce(root, @"alert (no chrome found)"); return; }
+    EHDumpAlertOnce(root, @"alert");
+
+    chrome.layer.cornerRadius = kEHAlertRadius;      // big continuous card like the newer alert style
+    chrome.clipsToBounds = YES;
+    EHContinuousCorners(chrome.layer);
 
     if (!container) {
         container = [[UIView alloc] initWithFrame:chrome.bounds];
@@ -388,8 +526,7 @@ static void EHAlertInstall(UIAlertController *controller) {
     }
     if (container.superview != chrome) [chrome insertSubview:container atIndex:0];
     if (!CGRectEqualToRect(container.frame, chrome.bounds)) container.frame = chrome.bounds;
-    CGFloat radius = chrome.layer.cornerRadius > 0.5 ? chrome.layer.cornerRadius : 13.0;
-    if (!LGInstallGlass(container, @"Alerts", radius)) { EHAlertRemove(controller); return; }
+    if (!LGInstallGlass(container, @"Alerts", kEHAlertRadius)) { EHAlertRemove(controller); return; }
 
     // hide the stock blur's backdrop + tint layers, keep its content view (labels may live there)
     NSHashTable<UIView *> *hidden = objc_getAssociatedObject(controller, kEHAlertHiddenKey);
@@ -404,6 +541,8 @@ static void EHAlertInstall(UIAlertController *controller) {
             [hidden addObject:sub];
         }
     }
+
+    EHAlertStyleContent(controller, chrome, container, hidden);
 }
 
 static void EHAlertRun(UIAlertController *controller, BOOL install) {
