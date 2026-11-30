@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -129,7 +130,7 @@
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>LGGlassSwitchCell</string>
-			<key>default</key>
+			<key>default</default>
 			<true/>
 			<key>defaults</key>
 			<string>com.jjlulz.liquidass12</string>
@@ -246,9 +247,81 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Quality, Blur and Rim apply to the blur renderer.</string>
+			<string>Type a percentage. 100 = default for blur radius, saturation and shadow radius (0 = off / none). Shadow opacity is 0-100 and starts at 0 (no shadow). Changes apply after a respring. Shadows can be cut off where a parent view clips (banners, alerts).</string>
 			<key>label</key>
 			<string>Look</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>100</string>
+			<key>defaults</key>
+			<string>com.jjlulz.liquidass12</string>
+			<key>key</key>
+			<string>BlurPercent</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>Blur radius (%)</string>
+			<key>noAutoCorrect</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>100</string>
+			<key>defaults</key>
+			<string>com.jjlulz.liquidass12</string>
+			<key>key</key>
+			<string>SaturationPercent</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>Saturation (%)</string>
+			<key>noAutoCorrect</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>100</string>
+			<key>defaults</key>
+			<string>com.jjlulz.liquidass12</string>
+			<key>key</key>
+			<string>ShadowRadius</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>Shadow radius (%)</string>
+			<key>noAutoCorrect</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>0</string>
+			<key>defaults</key>
+			<string>com.jjlulz.liquidass12</string>
+			<key>key</key>
+			<string>ShadowOpacity</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>Shadow opacity (%)</string>
+			<key>noAutoCorrect</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>LGShadowColorController</string>
+			<key>label</key>
+			<string>Shadow color</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -271,30 +344,6 @@
 			<real>1.0</real>
 			<key>min</key>
 			<real>0.3</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Blur</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>cellClass</key>
-			<string>LGGlassSliderCell</string>
-			<key>default</key>
-			<real>1.0</real>
-			<key>defaults</key>
-			<string>com.jjlulz.liquidass12</string>
-			<key>key</key>
-			<string>Blur</string>
-			<key>max</key>
-			<real>2.0</real>
-			<key>min</key>
-			<real>0.5</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
