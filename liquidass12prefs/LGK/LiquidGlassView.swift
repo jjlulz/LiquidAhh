@@ -1,8 +1,9 @@
+
 //
-// LiquidGlassView.swift
-// LiquidGlass
+//  LiquidGlassView.swift
+//  LiquidGlass
 //
-// Created by Alexey Demin on 2025-12-05.
+//  Created by Alexey Demin on 2025-12-05.
 //
 
 import UIKit
@@ -36,9 +37,7 @@ struct LiquidGlass {
         var glareIntensity: Float
         var glareEdgeSharpness: Float
         var glareDirectionOffset: Float
-
-        var saturation: Float = 1 // 1 = unchanged; from the tweak settings (percent / 100)
-
+        var saturation: Float = 1
         var rectangleCount: Int32 = .zero
         var rectangles: (
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
@@ -140,6 +139,7 @@ final class BackdropView: UIView {
 
     init() {
         super.init(frame: .zero)
+
         isUserInteractionEnabled = false
         layer.setValue(false, forKey: "layerUsesCoreImageFilters")
         layer.setValue(true, forKey: "windowServerAware")
@@ -245,6 +245,7 @@ final class LiquidGlassView: MTKView {
 
     init(_ liquidGlass: LiquidGlass) {
         self.liquidGlass = liquidGlass
+
         super.init(frame: .zero, device: LiquidGlassRenderer.shared?.device)
 
         if liquidGlass.shadowOverlay {
@@ -396,6 +397,7 @@ final class LiquidGlassView: MTKView {
 
         uniforms.contentsScale = Float(scaleFactor)
         uniforms.shapeMergeSmoothness = 0.2
+        uniforms.saturation = Float(max(0, LGKCore.saturationPercent) / 100)
 
         let effectiveFrames = frames.isEmpty ? [bounds] : frames
 
