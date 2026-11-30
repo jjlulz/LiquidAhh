@@ -4,7 +4,7 @@ import UIKit
 @objc(LGKGlassPanel)
 public final class GlassPanel: UIView {
 
-    private let glass = LiquidGlassView(.regular)
+    private let glass = LiquidGlassView
 
     /// Corner radius of the glass shape (0 = flat bar, e.g. the home-button dock).
     @objc public var glassCornerRadius: CGFloat = 0 {
