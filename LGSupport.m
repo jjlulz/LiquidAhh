@@ -127,7 +127,13 @@ BOOL LGPrefBool(NSString *key, BOOL fallback) {
 
 CGFloat LGPrefFloat(NSString *key, CGFloat fallback) {
     id value = LGPrefs()[key];
-    return [value isKindOfClass:NSNumber.class] ? (CGFloat)[value doubleValue] : fallback;
+    if ([value isKindOfClass:NSNumber.class]) return (CGFloat)[value doubleValue];
+    if ([value isKindOfClass:NSString.class]) {   // typed into a text field in Settings: "120" or "120%"
+        NSString *text = [[value stringByReplacingOccurrencesOfString:@"%" withString:@""]
+                          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (text.length) return (CGFloat)[text doubleValue];
+    }
+    return fallback;
 }
 
 BOOL LGHostEnabled(NSString *prefix) {
