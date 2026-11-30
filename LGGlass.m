@@ -43,6 +43,20 @@ static const LGStyle *LGStyleForPrefix(NSString *prefix) {
 
 static const NSUInteger kMaxLiveGlasses = 28;   // hard cap: A8 GPU + 1 GB RAM
 
+#pragma mark - settings helpers
+
+// typed percentage from Settings, clamped; 100 = the default look
+static CGFloat LGPercent(NSString *key, CGFloat fallback, CGFloat lo, CGFloat hi) {
+    return fmin(hi, fmax(lo, LGPrefFloat(key, fallback)));
+}
+
+static UIColor *LGShadowColor(void) {
+    CGFloat r = fmin(255.0, fmax(0.0, LGPrefFloat(@"ShadowColorR", 0.0))) / 255.0;
+    CGFloat g = fmin(255.0, fmax(0.0, LGPrefFloat(@"ShadowColorG", 0.0))) / 255.0;
+    CGFloat b = fmin(255.0, fmax(0.0, LGPrefFloat(@"ShadowColorB", 0.0))) / 255.0;
+    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
 #pragma mark - safe private-API helpers
 
 static id LGMakeFilter(NSString *type) {
@@ -188,14 +202,14 @@ static CGFloat LGScaleForSize(CGSize size) {
     NSMutableArray *filters = [NSMutableArray array];
     id blur = LGMakeFilter(@"gaussianBlur");
     if (blur) {
-        CGFloat radius = _style.blur * fmax(0.1, LGPrefFloat(@"Blur", 1.0));
+        CGFloat radius = _style.blur * LGPercent(@"BlurPercent", 100.0, 0.0, 1000.0) / 100.0;
         LGSetValue(blur, @"inputRadius", @(radius));
         LGSetValue(blur, @"inputNormalizeEdges", @YES);
         [filters addObject:blur];
     }
     id saturate = LGMakeFilter(@"colorSaturate");
     if (saturate) {
-        LGSetValue(saturate, @"inputAmount", @(_style.saturation));
+        LGSetValue(saturate, @"inputAmount", @(_style.saturation * LGPercent(@"SaturationPercent", 100.0, 0.0, 1000.0) / 100.0));
         [filters addObject:saturate];
     }
     if (!blur) return;   // no blur = not operational, caller keeps the stock view
@@ -244,6 +258,10 @@ BOOL LGMetalPrepare(void) {
         Class core = NSClassFromString(@"LGKCore");
         if (!core || !NSClassFromString(@"LGKGlassPanel")) { LGLog(@"metal: classes missing"); if (springBoard) LGMetalMarkerClear(); return NO; }
         ((void (*)(Class, SEL, NSString *))objc_msgSend)(core, NSSelectorFromString(@"configureWithResourceDirectory:"), kLGKDir);
+        SEL percentSetter = NSSelectorFromString(@"setBlurPercent:saturationPercent:");
+        if ([core respondsToSelector:percentSetter])
+            ((void (*)(Class, SEL, double, double))objc_msgSend)(core, percentSetter,
+                LGPercent(@"BlurPercent", 100.0, 0.0, 1000.0), LGPercent(@"SaturationPercent", 100.0, 0.0, 1000.0));
         BOOL ok = ((BOOL (*)(Class, SEL))objc_msgSend)(core, NSSelectorFromString(@"isAvailable"));
         LGLog(@"metal: available=%d in %@", ok, NSBundle.mainBundle.bundleIdentifier);
         if (!ok) { if (springBoard) LGMetalMarkerClear(); return NO; }
@@ -328,8 +346,64 @@ static NSUInteger LGLiveCount(BOOL metalOnly) {
     return count;
 }
 
+#pragma mark - shadow (optional, off by default: Shadow opacity 0)
+
+static void *kShadowLayerKey = &kShadowLayerKey;   // stock -> the shadow layer
+static void *kShadowClipKey  = &kShadowClipKey;    // stock -> its original clipsToBounds
+
+static void LGRemoveShadow(UIView *stock) {
+    CALayer *shadow = objc_getAssociatedObject(stock, kShadowLayerKey);
+    if (!shadow) return;
+    [shadow removeFromSuperlayer];
+    objc_setAssociatedObject(stock, kShadowLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *clip = objc_getAssociatedObject(stock, kShadowClipKey);
+    if (clip) stock.layer.masksToBounds = clip.boolValue;
+    objc_setAssociatedObject(stock, kShadowClipKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// A drop shadow around the glass shape. Only the part OUTSIDE the shape is kept (even-odd mask), so
+// nothing darkens the translucent glass itself. Needs the stock view not to clip, so clipping is lifted
+// while a shadow is shown. Ancestors that clip (banners, alerts) will still cut the shadow off.
+static void LGApplyShadow(UIView *stock, CGFloat cornerRadius) {
+    CGFloat opacity = LGPercent(@"ShadowOpacity", 0.0, 0.0, 100.0) / 100.0;
+    CGRect bounds = stock.bounds;
+    if (opacity < 0.005 || CGRectIsEmpty(bounds)) { LGRemoveShadow(stock); return; }
+    CGFloat blur = 14.0 * LGPercent(@"ShadowRadius", 100.0, 0.0, 500.0) / 100.0;
+
+    CALayer *shadow = objc_getAssociatedObject(stock, kShadowLayerKey);
+    if (!shadow) {
+        shadow = [CALayer layer];
+        shadow.masksToBounds = NO;
+        if (!objc_getAssociatedObject(stock, kShadowClipKey))
+            objc_setAssociatedObject(stock, kShadowClipKey, @(stock.layer.masksToBounds), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        stock.layer.masksToBounds = NO;                  // the shadow lives outside the view's bounds
+        objc_setAssociatedObject(stock, kShadowLayerKey, shadow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [stock.layer insertSublayer:shadow atIndex:0];   // below every subview
+    }
+
+    CGRect local = CGRectMake(0, 0, CGRectGetWidth(bounds), CGRectGetHeight(bounds));
+    CGFloat pad = blur * 3.0 + blur * 0.35 + 8.0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    shadow.frame = bounds;
+    shadow.shadowColor = LGShadowColor().CGColor;
+    shadow.shadowOpacity = (float)opacity;
+    shadow.shadowRadius = blur;
+    shadow.shadowOffset = CGSizeMake(0, blur * 0.35);
+    shadow.shadowPath = [UIBezierPath bezierPathWithRoundedRect:local cornerRadius:cornerRadius].CGPath;
+
+    CAShapeLayer *mask = [shadow.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)shadow.mask : nil;
+    if (!mask) { mask = [CAShapeLayer layer]; mask.fillRule = kCAFillRuleEvenOdd; shadow.mask = mask; }
+    mask.frame = CGRectInset(shadow.bounds, -pad, -pad);
+    UIBezierPath *cut = [UIBezierPath bezierPathWithRect:mask.bounds];
+    [cut appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectOffset(local, pad, pad) cornerRadius:cornerRadius]];
+    mask.path = cut.CGPath;
+    [CATransaction commit];
+}
+
 void LGRemoveGlass(UIView *stock) {
     if (!stock) return;
+    LGRemoveShadow(stock);
     UIView *glass = objc_getAssociatedObject(stock, kGlassKey);
     NSHashTable<UIView *> *hidden = objc_getAssociatedObject(stock, kHiddenKey);
     for (UIView *view in hidden.allObjects) view.hidden = NO;
@@ -393,6 +467,7 @@ UIView *LGInstallGlass(UIView *stock, NSString *prefix, CGFloat radius) {
         [hidden addObject:sub];
     }
     if (stock.subviews.lastObject != glass) [stock bringSubviewToFront:glass];
+    LGApplyShadow(stock, radius);
     return glass;
 }
 
