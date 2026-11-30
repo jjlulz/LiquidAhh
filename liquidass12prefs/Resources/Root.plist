@@ -130,7 +130,7 @@
 			<string>PSSwitchCell</string>
 			<key>cellClass</key>
 			<string>LGGlassSwitchCell</string>
-			<key>default</default>
+			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.jjlulz.liquidass12</string>
