@@ -1,4 +1,3 @@
-
 //
 //  LiquidGlassView.swift
 //  LiquidGlass
@@ -7,9 +6,9 @@
 //
 
 import UIKit
-internal import simd
-internal import MetalKit
-internal import MetalPerformanceShaders
+import simd
+import MetalKit
+import MetalPerformanceShaders
 
 struct LiquidGlass {
 
@@ -37,19 +36,14 @@ struct LiquidGlass {
         var glareIntensity: Float
         var glareEdgeSharpness: Float
         var glareDirectionOffset: Float
-        var saturation: Float = 1
         var rectangleCount: Int32 = .zero
         var rectangles: (
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
             SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>
-        ) = (
-            .zero, .zero, .zero, .zero,
-            .zero, .zero, .zero, .zero,
-            .zero, .zero, .zero, .zero,
-            .zero, .zero, .zero, .zero
-        )
+        ) = (.zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero,
+             .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero)
     }
 
     let shaderUniforms: ShaderUniforms
@@ -122,11 +116,19 @@ struct LiquidGlass {
         backgroundTextureSizeCoefficient: 1,
         backgroundTextureScaleCoefficient: 0.2,
         backgroundTextureBlurRadius: 0.3,
-        tintColor: UIColor(
-            red: 0.9023525731,
-            green: 0.9509486998,
-            blue: 1,
-            alpha: 0.8002892298
+        tintColor: UIColor.lgDynamic(
+            light: UIColor(
+                red: 0.9023525731,
+                green: 0.9509486998,
+                blue: 1,
+                alpha: 0.8002892298
+            ),
+            dark: UIColor(
+                red: 0,
+                green: 0.04958364581,
+                blue: 0.09951775161,
+                alpha: 0.7981493615
+            )
         )
     )
 }
@@ -141,9 +143,15 @@ final class BackdropView: UIView {
         super.init(frame: .zero)
 
         isUserInteractionEnabled = false
-        layer.setValue(false, forKey: "layerUsesCoreImageFilters")
-        layer.setValue(true, forKey: "windowServerAware")
-        layer.setValue(UUID().uuidString, forKey: "groupName")
+        setPrivateValue(false, forKey: "layerUsesCoreImageFilters")
+        setPrivateValue(true, forKey: "windowServerAware")
+        setPrivateValue(UUID().uuidString, forKey: "groupName")
+    }
+
+    private func setPrivateValue(_ value: Any, forKey key: String) {
+        let setter = "set" + key.prefix(1).uppercased() + key.dropFirst() + ":"
+        guard layer.responds(to: NSSelectorFromString(setter)) else { return }
+        layer.setValue(value, forKey: key)
     }
 
     required init?(coder: NSCoder) {
@@ -187,42 +195,68 @@ final class ShadowView: UIView {
 }
 
 final class LiquidGlassRenderer {
-
-    @MainActor static let shared: LiquidGlassRenderer? = LiquidGlassRenderer()
+    static let shared = LiquidGlassRenderer()
 
     let device: MTLDevice
     let pipelineState: MTLRenderPipelineState
 
-    private init?() {
-        guard let device = MTLCreateSystemDefaultDevice() else { return }
+    private init() {
+        // Keep Metal objects local until setup is complete.
+        // This avoids accessing self before all stored properties are initialized.
+        guard let metalDevice = MTLCreateSystemDefaultDevice() else {
+            fatalError("Metal not supported")
+        }
 
-        let dir = LGKCore.resourceDirectory
+        let library = Self.loadLibrary(device: metalDevice)
 
-        guard let vertexSource = try? String(
-            contentsOfFile: dir + "/LiquidGlassVertex.metal",
-            encoding: .utf8
-        ),
-        let fragmentSource = try? String(
-            contentsOfFile: dir + "/LiquidGlassFragment.metal",
-            encoding: .utf8
-        ),
-        let vertexLibrary = try? device.makeLibrary(source: vertexSource, options: nil),
-        let fragmentLibrary = try? device.makeLibrary(source: fragmentSource, options: nil),
-        let vertexFunction = vertexLibrary.makeFunction(name: "fullscreenQuad"),
-        let fragmentFunction = fragmentLibrary.makeFunction(name: "liquidGlassEffect")
-        else { return nil }
+        let vertexFunction = library.makeFunction(name: "fullscreenQuad")!
+        let fragmentFunction = library.makeFunction(name: "liquidGlassEffect")!
 
         let pipelineDescriptor = MTLRenderPipelineDescriptor()
         pipelineDescriptor.vertexFunction = vertexFunction
         pipelineDescriptor.fragmentFunction = fragmentFunction
         pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
 
-        guard let state = try? device.makeRenderPipelineState(
+        let metalPipelineState = try! metalDevice.makeRenderPipelineState(
             descriptor: pipelineDescriptor
-        ) else { return nil }
+        )
 
-        self.device = device
-        self.pipelineState = state
+        // Initialize stored properties after setup is complete.
+        self.device = metalDevice
+        self.pipelineState = metalPipelineState
+    }
+
+    private static func loadLibrary(device: MTLDevice) -> MTLLibrary {
+#if SWIFT_PACKAGE
+        if let library = try? device.makeDefaultLibrary(bundle: .module) {
+            return library
+        }
+#else
+        let mainBundle = Bundle(for: LiquidGlassView.self)
+
+        if let bundleURL = mainBundle.url(
+            forResource: "LiquidGlassKitShaderResources",
+            withExtension: "bundle"
+        ),
+        let bundle = Bundle(url: bundleURL),
+        let library = try? device.makeDefaultLibrary(bundle: bundle) {
+            return library
+        }
+
+        if let library = try? device.makeDefaultLibrary(bundle: mainBundle) {
+            if library.functionNames.contains("liquidGlassEffect") {
+                return library
+            }
+        }
+#endif
+
+        let options = MTLCompileOptions()
+        options.languageVersion = .version2_0
+
+        return try! device.makeLibrary(
+            source: LiquidGlassShaderSource.combined,
+            options: options
+        )
     }
 }
 
@@ -246,7 +280,10 @@ final class LiquidGlassView: MTKView {
     init(_ liquidGlass: LiquidGlass) {
         self.liquidGlass = liquidGlass
 
-        super.init(frame: .zero, device: LiquidGlassRenderer.shared?.device)
+        super.init(
+            frame: .zero,
+            device: LiquidGlassRenderer.shared.device
+        )
 
         if liquidGlass.shadowOverlay {
             let shadowView = ShadowView()
@@ -263,9 +300,8 @@ final class LiquidGlassView: MTKView {
 
     func setupMetal() {
         guard let device else { return }
-        guard let queue = device.makeCommandQueue() else { return }
 
-        commandQueue = queue
+        commandQueue = device.makeCommandQueue()!
 
         uniformsBuffer = device.makeBuffer(
             length: MemoryLayout<LiquidGlass.ShaderUniforms>.stride,
@@ -276,23 +312,41 @@ final class LiquidGlassView: MTKView {
 
         isOpaque = false
         layer.isOpaque = false
+
         isPaused = false
     }
 
     // MARK: - Background Capture
 
+    enum CaptureMethod {
+        case backdrop
+        case rootView
+    }
+
+    static var captureMethod: CaptureMethod =
+        NSClassFromString("CABackdropLayer") != nil ? .backdrop : .rootView
+
     func captureBackground() {
-        captureBackdrop()
+        switch LiquidGlassView.captureMethod {
+        case .backdrop:
+            captureBackdrop()
+        case .rootView:
+            captureRootView()
+        }
     }
 
     func captureRootView() {
         guard let rootView = findRootView() else { return }
 
         let sizeCoefficient = liquidGlass.backgroundTextureSizeCoefficient
-        let scaleCoefficient = layer.contentsScale * liquidGlass.backgroundTextureScaleCoefficient
+        let scaleCoefficient =
+            layer.contentsScale * liquidGlass.backgroundTextureScaleCoefficient
 
         let currentLayer = layer.presentation() ?? layer
-        let frameInRoot = currentLayer.convert(currentLayer.bounds, to: rootView.layer)
+        let frameInRoot = currentLayer.convert(
+            currentLayer.bounds,
+            to: rootView.layer
+        )
 
         let captureSize = CGSize(
             width: frameInRoot.width * sizeCoefficient,
@@ -311,13 +365,19 @@ final class LiquidGlassView: MTKView {
             isHidden = true
             defer { isHidden = wasHidden }
 
-            context.scaleBy(x: scaleCoefficient, y: scaleCoefficient)
+            context.scaleBy(
+                x: scaleCoefficient,
+                y: scaleCoefficient
+            )
+
             context.translateBy(
                 x: -captureRectInRoot.origin.x,
                 y: -captureRectInRoot.origin.y
             )
 
-            let rootViewLayer = rootView.layer.presentation() ?? rootView.layer
+            let rootViewLayer =
+                rootView.layer.presentation() ?? rootView.layer
+
             rootViewLayer.render(in: context)
         }
 
@@ -328,10 +388,14 @@ final class LiquidGlassView: MTKView {
         guard let superview else { return }
 
         let sizeCoefficient = liquidGlass.backgroundTextureSizeCoefficient
-        let scaleCoefficient = layer.contentsScale * liquidGlass.backgroundTextureScaleCoefficient
+        let scaleCoefficient =
+            layer.contentsScale * liquidGlass.backgroundTextureScaleCoefficient
 
         let currentLayer = layer.presentation() ?? layer
-        let frameInSuperview = currentLayer.convert(currentLayer.bounds, to: superview.layer)
+        let frameInSuperview = currentLayer.convert(
+            currentLayer.bounds,
+            to: superview.layer
+        )
 
         let captureSize = CGSize(
             width: frameInSuperview.width * sizeCoefficient,
@@ -343,14 +407,20 @@ final class LiquidGlassView: MTKView {
             y: frameInSuperview.midY - captureSize.height / 2
         )
 
-        backdropView.frame = CGRect(origin: captureOrigin, size: captureSize)
+        backdropView.frame = CGRect(
+            origin: captureOrigin,
+            size: captureSize
+        )
 
         if backdropView.superview !== superview {
             superview.insertSubview(backdropView, belowSubview: self)
         }
 
         backgroundTexture = zeroCopyBridge.render { context in
-            context.scaleBy(x: scaleCoefficient, y: scaleCoefficient)
+            context.scaleBy(
+                x: scaleCoefficient,
+                y: scaleCoefficient
+            )
 
             UIGraphicsPushContext(context)
             backdropView.drawHierarchy(
@@ -367,13 +437,19 @@ final class LiquidGlassView: MTKView {
         guard liquidGlass.backgroundTextureBlurRadius > 0,
               let device,
               let commandBuffer = commandQueue.makeCommandBuffer(),
-              var backgroundTexture else { return }
+              var backgroundTexture else {
+            return
+        }
 
         let sigma = Float(
             liquidGlass.backgroundTextureBlurRadius * layer.contentsScale
         )
 
-        let blur = MPSImageGaussianBlur(device: device, sigma: sigma)
+        let blur = MPSImageGaussianBlur(
+            device: device,
+            sigma: sigma
+        )
+
         blur.edgeMode = .clamp
 
         blur.encode(
@@ -397,7 +473,6 @@ final class LiquidGlassView: MTKView {
 
         uniforms.contentsScale = Float(scaleFactor)
         uniforms.shapeMergeSmoothness = 0.2
-        uniforms.saturation = Float(max(0, LGKCore.saturationPercent) / 100)
 
         let effectiveFrames = frames.isEmpty ? [bounds] : frames
 
@@ -454,14 +529,21 @@ final class LiquidGlassView: MTKView {
 
         updateUniforms()
 
-        let scale = layer.contentsScale
-            * liquidGlass.backgroundTextureSizeCoefficient
-            * liquidGlass.backgroundTextureScaleCoefficient
+        let scale =
+            layer.contentsScale *
+            liquidGlass.backgroundTextureSizeCoefficient *
+            liquidGlass.backgroundTextureScaleCoefficient
 
         let width = Int(bounds.width * scale)
         let height = Int(bounds.height * scale)
 
-        zeroCopyBridge.setupBuffer(width: width, height: height)
+        guard width > 0, height > 0 else { return }
+
+        zeroCopyBridge.setupBuffer(
+            width: width,
+            height: height
+        )
+
         shadowView?.frame = bounds
     }
 
@@ -470,17 +552,24 @@ final class LiquidGlassView: MTKView {
             captureBackground()
         }
 
-        guard let pipeline = LiquidGlassRenderer.shared?.pipelineState,
-              let drawable = currentDrawable,
+        guard let drawable = currentDrawable,
               let renderPassDesc = currentRenderPassDescriptor,
               let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(
                 descriptor: renderPassDesc
-              )
-        else { return }
+              ) else {
+            return
+        }
 
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentBuffer(uniformsBuffer, offset: 0, index: 0)
+        encoder.setRenderPipelineState(
+            LiquidGlassRenderer.shared.pipelineState
+        )
+
+        encoder.setFragmentBuffer(
+            uniformsBuffer,
+            offset: 0,
+            index: 0
+        )
 
         if let texture = backgroundTexture {
             encoder.setFragmentTexture(texture, index: 0)
@@ -493,20 +582,25 @@ final class LiquidGlassView: MTKView {
         )
 
         encoder.endEncoding()
+
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
 }
 
 extension UIColor {
-
     func toSimdFloat4() -> SIMD4<Float> {
         var r: CGFloat = 0
         var g: CGFloat = 0
         var b: CGFloat = 0
         var a: CGFloat = 0
 
-        getRed(&r, green: &g, blue: &b, alpha: &a)
+        getRed(
+            &r,
+            green: &g,
+            blue: &b,
+            alpha: &a
+        )
 
         return .init(
             x: Float(r),
@@ -518,7 +612,6 @@ extension UIColor {
 }
 
 extension UIView {
-
     func findRootView() -> UIView? {
         var current: UIView? = superview
 
@@ -527,5 +620,43 @@ extension UIView {
         }
 
         return current
+    }
+}
+
+extension UIColor {
+    static func lgDynamic(light: UIColor, dark: UIColor) -> UIColor {
+        if #available(iOS 13.0, *) {
+            return UIColor {
+                $0.userInterfaceStyle == .dark ? dark : light
+            }
+        }
+
+        return light
+    }
+
+    static var lgTertiaryLabel: UIColor {
+        if #available(iOS 13.0, *) {
+            return .tertiaryLabel
+        }
+
+        return UIColor(
+            red: 60 / 255,
+            green: 60 / 255,
+            blue: 67 / 255,
+            alpha: 0.3
+        )
+    }
+
+    static var lgQuaternaryLabel: UIColor {
+        if #available(iOS 13.0, *) {
+            return .quaternaryLabel
+        }
+
+        return UIColor(
+            red: 60 / 255,
+            green: 60 / 255,
+            blue: 67 / 255,
+            alpha: 0.18
+        )
     }
 }
