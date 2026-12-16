@@ -483,7 +483,76 @@ static void EHAlertRestoreStock(UIAlertController *controller) {
     objc_setAssociatedObject(controller, kEHAlertSuppressedKey, nil, OBJC_ASSOCIATION_ASSIGN);
 }
 
+#pragma mark alerts: action sheets (long-press menus, e.g. a link in Safari)
+
+static void *kEHSheetContainersKey = &kEHSheetContainersKey;     // controller -> [glass containers]
+static void *kEHSheetGroupContainerKey = &kEHSheetGroupContainerKey;   // group view -> its glass container
+
+static BOOL EHSheetsEnabled(void) {
+    return LGActive() && LGHostEnabled(@"ActionSheet");
+}
+
+static void EHSheetRemove(UIAlertController *controller) {
+    NSArray<UIView *> *containers = objc_getAssociatedObject(controller, kEHSheetContainersKey);
+    for (UIView *container in containers) {
+        LGRemoveGlass(container);
+        [container removeFromSuperview];
+    }
+    objc_setAssociatedObject(controller, kEHSheetContainersKey, nil, OBJC_ASSOCIATION_ASSIGN);
+}
+
+static void EHCollectGroupViews(UIView *root, NSMutableArray<UIView *> *out) {
+    for (UIView *sub in root.subviews) {
+        NSString *name = NSStringFromClass(sub.class);
+        if ([name hasPrefix:@"_UIAlertControllerInterfaceActionGroupView"] || [name hasPrefix:@"_UIInterfaceActionGroupView"]) {
+            [out addObject:sub];
+            continue;
+        }
+        EHCollectGroupViews(sub, out);
+    }
+}
+
+// the sheet is one or two rounded groups (the actions, and a separate Cancel group): glass behind each
+static void EHSheetInstall(UIAlertController *controller) {
+    UIView *root = controller.view;
+    NSMutableArray<UIView *> *groups = [NSMutableArray array];
+    EHCollectGroupViews(root, groups);
+    if (!groups.count) {   // fallback: whatever holds a stock blur
+        NSMutableArray<UIVisualEffectView *> *blurs = [NSMutableArray array];
+        EHCollectBlurViews(root, nil, blurs);
+        for (UIVisualEffectView *effectView in blurs)
+            if (effectView.superview && ![groups containsObject:effectView.superview]) [groups addObject:effectView.superview];
+    }
+    if (!groups.count) { if (root.window) EHDumpAlertOnce(root, @"action sheet (no group found)"); return; }
+    EHDumpAlertOnce(root, @"action sheet");
+
+    NSMutableArray<UIView *> *containers = objc_getAssociatedObject(controller, kEHSheetContainersKey);
+    if (!containers) {
+        containers = [NSMutableArray array];
+        objc_setAssociatedObject(controller, kEHSheetContainersKey, containers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *group in groups) {
+        if (!group.window || CGRectIsEmpty(group.bounds)) continue;
+        group.layer.cornerRadius = 20.0;
+        group.clipsToBounds = YES;
+        EHContinuousCorners(group.layer);
+        UIView *container = objc_getAssociatedObject(group, kEHSheetGroupContainerKey);
+        if (!container) {
+            container = [[UIView alloc] initWithFrame:group.bounds];
+            container.userInteractionEnabled = NO;
+            container.backgroundColor = UIColor.clearColor;
+            container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            objc_setAssociatedObject(group, kEHSheetGroupContainerKey, container, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [containers addObject:container];
+        }
+        if (container.superview != group) [group insertSubview:container atIndex:0];
+        if (!CGRectEqualToRect(container.frame, group.bounds)) container.frame = group.bounds;
+        if (LGInstallGlass(container, @"ActionSheet", 20.0)) EHAlertSuppressStock(controller, group, container);
+    }
+}
+
 static void EHAlertRemoveGlass(UIAlertController *controller) {
+    EHSheetRemove(controller);
     UIView *container = objc_getAssociatedObject(controller, kEHAlertGlassKey);
     if (container) {
         LGRemoveGlass(container);
@@ -494,6 +563,10 @@ static void EHAlertRemoveGlass(UIAlertController *controller) {
 }
 
 static void EHAlertInstallGlass(UIAlertController *controller) {
+    if (controller.preferredStyle == UIAlertControllerStyleActionSheet && controller.isViewLoaded && EHSheetsEnabled()) {
+        EHSheetInstall(controller);
+        return;
+    }
     if (!EHAlertsEnabled() || controller.preferredStyle != UIAlertControllerStyleAlert || !controller.isViewLoaded) {
         EHAlertRemoveGlass(controller);
         return;
@@ -953,6 +1026,53 @@ static void EHAlertStyleHeaderLabels(UIView *headerScrollView) {
 %end
 %end
 
+#pragma mark - context menus: copy / paste callout bar (UICalloutBar)
+// iOS 12 has no UIContextMenu (that is iOS 13+, which is what ContextMenu.x hooks). Its closest iOS 12 equivalents
+// are the callout bar (Copy / Paste / Select All, above selected text) and long-press action sheets (above).
+// The bar keeps its dark buttons, so its glass is a dark tint.
+
+static NSHashTable<UIView *> *sEHCalloutBars;
+
+static UIView *EHCalloutBackground(UIView *bar) {
+    UIView *named = LGFindView(bar, @[@"backgroundView", @"background", @"calloutBackground", @"effectView", @"backdropView"]);
+    if (named && named != bar) return named;
+    UIView *best = nil;
+    CGFloat bestArea = 0.0;
+    for (UIView *sub in bar.subviews) {
+        NSString *name = NSStringFromClass(sub.class);
+        BOOL looksLikeBackground = [sub isKindOfClass:UIVisualEffectView.class] || [name containsString:@"Background"] ||
+            [name containsString:@"Backdrop"] || [name containsString:@"Blur"] || [name containsString:@"Material"];
+        CGFloat area = CGRectGetWidth(sub.bounds) * CGRectGetHeight(sub.bounds);
+        if (looksLikeBackground && area > bestArea) { best = sub; bestArea = area; }
+    }
+    return best;
+}
+
+static void EHSyncCalloutBar(UIView *bar) {
+    if (!sEHCalloutBars) sEHCalloutBars = [NSHashTable weakObjectsHashTable];
+    [sEHCalloutBars addObject:bar];
+    if (!LGActive()) return;
+    UIView *background = EHCalloutBackground(bar);
+    if (!bar.window || !LGHostEnabled(@"CalloutBar")) { EHRemove(background); return; }
+    EHDumpAlertOnce(bar, @"UICalloutBar");
+    if (!background) {
+        static BOOL logged;
+        if (!logged) { logged = YES; LGLog(@"callout bar: no background view found (see the dump above)"); }
+        return;
+    }
+    CGFloat height = CGRectGetHeight(background.bounds);
+    if (height < 10.0 || CGRectGetWidth(background.bounds) < 20.0) return;
+    CGFloat radius = background.layer.cornerRadius > 0.5 ? background.layer.cornerRadius : MIN(height * 0.5, 22.0);
+    EHInstall(background, @"CalloutBar", radius);
+}
+
+%group EHCalloutBar
+%hook UICalloutBar
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncCalloutBar); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncCalloutBar); }
+%end
+%end
+
 #pragma mark - init (idempotent, retried when frameworks load late)
 
 static BOOL sInitRootA, sInitRootB, sInitBtnA, sInitBtnB, sInitBtnC, sInitBtnD, sImageHook, sInitKB, sInitAlerts;
@@ -1012,6 +1132,7 @@ static void EHImageAdded(const struct mach_header *header, intptr_t slide) {
 static void EHRelayoutTracked(void) {
     for (UIView *view in sEHKeyboardBackdrops.allObjects) if (view.window) [view setNeedsLayout];
     for (UIView *view in sEHPassRoots.allObjects) if (view.window) [view setNeedsLayout];
+    for (UIView *view in sEHCalloutBars.allObjects) if (view.window) [view setNeedsLayout];
 }
 
 %ctor {
@@ -1028,6 +1149,7 @@ static void EHRelayoutTracked(void) {
 
         if (LGHostEnabled(@"Keyboard") && NSClassFromString(@"UIKBBackdropView")) { sInitKB = YES; %init(EHKB); }
         if (LGHostEnabled(@"Alerts")) EHInitAlerts();
+        if (LGHostEnabled(@"CalloutBar") && NSClassFromString(@"UICalloutBar")) { %init(EHCalloutBar); }
         if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
             EHInitPasscode();
             if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
