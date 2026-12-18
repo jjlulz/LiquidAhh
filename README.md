@@ -64,7 +64,7 @@ automatically uses simpler Objective-C glass controls instead.
 | Blur | float multiplier 0.5-2.0 | 1.0 |
 | Rim | float multiplier 0-2.0 | 1.0 |
  ## Warnings
-* Your device may or may not go into safe mode after jailbreaking. If it does, respring, and you're good to go.
+* Your device may or may not go into safe mode after jailbreaking. If it does, respring, and you're good to go. Compatibility issues may also cause Safe Mode on some devices.
 
 * Devices on A7 chips cannot handle Metal glass. So on an iPhone 5s, the tweak will automatically fallback to the blur renderer.
 
