@@ -226,7 +226,7 @@ static CGFloat LGScaleForSize(CGSize size) {
 
 static BOOL sMetalReady;
 static NSString *const kLGKDir = @"/Library/PreferenceBundles/LiquidAss12Prefs.bundle/LGK";
-static const NSUInteger kMaxLiveMetal = 12;   // each one is a 20-30 fps Metal view
+static const NSUInteger kMaxLiveMetal = 32;   // each one is a 15-30 fps Metal view (paused when off screen)
 
 BOOL LGMetalPrepare(void) {
     static BOOL done;
@@ -262,10 +262,8 @@ BOOL LGMetalPrepare(void) {
 
 static BOOL LGUseMetal(NSString *prefix) {
     if (!sMetalReady || !LGPrefBool(@"Metal.Enabled", YES)) return NO;
-    // defaults: one-off big surfaces get Metal; many small ones (folder icons, keypad buttons) stay on the cheap blur
-    BOOL fallback = [prefix isEqualToString:@"Dock"] || [prefix isEqualToString:@"Banner"] ||
-                    [prefix isEqualToString:@"OpenFolder"] || [prefix isEqualToString:@"Notification"];
-    return LGPrefBool([prefix stringByAppendingString:@".Metal"], fallback);
+    // everything defaults to Metal; each host has its own switch (<host>.Metal) in Settings
+    return LGPrefBool([prefix stringByAppendingString:@".Metal"], YES);
 }
 
 @interface LGMetalGlassView : UIView <LGGlassLike>
@@ -290,9 +288,18 @@ static BOOL LGUseMetal(NSString *prefix) {
     if (![_panel isKindOfClass:UIView.class]) return nil;
     _panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self addSubview:_panel];
-    if ([prefix isEqualToString:@"Notification"]) {   // a list can hold many: draw them a bit slower
-        SEL fps = NSSelectorFromString(@"setFramesPerSecond:");
-        if ([_panel respondsToSelector:fps]) ((void (*)(id, SEL, NSInteger))objc_msgSend)(_panel, fps, 20);
+    // many small / list surfaces draw slower than the big ones
+    NSInteger framesPerSecond = 30;
+    if ([prefix isEqualToString:@"FolderIcon"]) framesPerSecond = 15;
+    else if ([prefix isEqualToString:@"Notification"]) framesPerSecond = 20;
+    SEL fps = NSSelectorFromString(@"setFramesPerSecond:");
+    if (framesPerSecond != 30 && [_panel respondsToSelector:fps])
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(_panel, fps, framesPerSecond);
+    // dark hosts keep light text: they need a dark glass tint instead of the default light one
+    if ([prefix isEqualToString:@"CalloutBar"] || [prefix isEqualToString:@"Passcode"]) {
+        SEL tint = NSSelectorFromString(@"setTintWhite:alpha:");
+        if ([_panel respondsToSelector:tint])
+            ((void (*)(id, SEL, double, double))objc_msgSend)(_panel, tint, 0.10, 0.80);
     }
     return self;
 }

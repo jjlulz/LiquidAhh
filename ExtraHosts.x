@@ -79,8 +79,18 @@ static void EHRemove(UIView *stock) {
     EHRemoveSibling(stock);
 }
 
+// load LiquidGlassKit lazily, the first time a host that uses Metal is about to get glass
+static void EHEnsureMetal(NSString *prefix) {
+    static BOOL tried;
+    if (tried) return;
+    if (!LGPrefBool(@"Metal.Enabled", YES) || !LGPrefBool([prefix stringByAppendingString:@".Metal"], YES)) return;
+    tried = YES;
+    LGMetalPrepare();   // idempotent; falls back to the blur by itself if anything is off
+}
+
 static UIView *EHInstall(UIView *stock, NSString *prefix, CGFloat radius) {
     if (!stock) return nil;
+    EHEnsureMetal(prefix);
     if (!EHNeedsSibling(stock)) {
         EHRemoveSibling(stock);
         return LGInstallGlass(stock, prefix, radius);
@@ -547,6 +557,7 @@ static void EHSheetInstall(UIAlertController *controller) {
         }
         if (container.superview != group) [group insertSubview:container atIndex:0];
         if (!CGRectEqualToRect(container.frame, group.bounds)) container.frame = group.bounds;
+        EHEnsureMetal(@"ActionSheet");
         if (LGInstallGlass(container, @"ActionSheet", 20.0)) EHAlertSuppressStock(controller, group, container);
     }
 }
@@ -593,6 +604,7 @@ static void EHAlertInstallGlass(UIAlertController *controller) {
     }
     if (container.superview != chrome) [chrome insertSubview:container atIndex:0];
     if (!CGRectEqualToRect(container.frame, chrome.bounds)) container.frame = chrome.bounds;
+    EHEnsureMetal(@"Alerts");
     if (!LGInstallGlass(container, @"Alerts", kEHAlertRadius)) { EHAlertRemoveGlass(controller); return; }
     EHAlertSuppressStock(controller, chrome, container);
 }
