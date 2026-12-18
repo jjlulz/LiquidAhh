@@ -4,11 +4,18 @@
 <dict>
 	<key>entry</key>
 	<dict>
-		<key>bundle</key><string>LiquidAss12Prefs</string>
-		<key>cell</key><string>PSLinkCell</string>
-		<key>detail</key><string>LGRootListController</string>
-		<key>isController</key><true/>
-		<key>label</key><string>Liquid (Gl)ass 12</string>
+		<key>bundle</key>
+		<string>LiquidAss12Prefs</string>
+		<key>cell</key>
+		<string>PSLinkCell</string>
+		<key>detail</key>
+		<string>LGRootListController</string>
+		<key>icon</key>
+		<string>LiquidAss12Prefs</string>
+		<key>isController</key>
+		<true/>
+		<key>label</key>
+		<string>Liquid (Gl)ass 12</string>
 	</dict>
 </dict>
 </plist>
