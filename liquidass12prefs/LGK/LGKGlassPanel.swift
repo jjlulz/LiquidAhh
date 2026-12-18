@@ -19,6 +19,11 @@ public final class GlassPanel: UIView {
         didSet { glass.preferredFramesPerSecond = max(1, framesPerSecond) }
     }
 
+    /// Replaces the glass tint (used for dark surfaces such as the copy/paste bar and the keypad).
+    @objc public func setTintWhite(_ white: Double, alpha: Double) {
+        glass.tintOverride = UIColor(white: CGFloat(white), alpha: CGFloat(alpha))
+    }
+
     private var visibilityTimer: Timer?
 
     public override init(frame: CGRect) {

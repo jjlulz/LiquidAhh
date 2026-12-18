@@ -209,6 +209,9 @@ final class LiquidGlassView: MTKView {
 
     let liquidGlass: LiquidGlass
 
+    /// Optional tint that replaces the preset tint (set by the tweak for dark surfaces).
+    var tintOverride: UIColor?
+
     var commandQueue: MTLCommandQueue!
     var uniformsBuffer: MTLBuffer!
     var zeroCopyBridge: ZeroCopyBridge!
@@ -414,7 +417,7 @@ final class LiquidGlassView: MTKView {
 //        uniforms.cornerRoundnessExponent = (layer.cornerCurve == .continuous) ? 4 : 2
         uniforms.cornerRadius = Float(layer.cornerRadius)
 
-        if let tintColor = liquidGlass.tintColor {
+        if let tintColor = tintOverride ?? liquidGlass.tintColor {
             uniforms.materialTint = tintColor.toSimdFloat4()
         }
 
