@@ -6,4 +6,5 @@ Description: Glass-style blur for the dock, folders and banners and some other s
 Maintainer: jjlulz
 Author: jjlulz (iOS 12 port), dylv (original tweak)
 Section: Tweaks
+Icon: https://raw.githubusercontent.com/jjlulz/LiquidAhh/main/layout/Library/PreferenceLoader/Preferences/LiquidAss12Prefs@2x.png
 Depends: mobilesubstrate, preferenceloader, firmware (>= 12.2), firmware (<< 13.0)
