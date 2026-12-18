@@ -64,12 +64,12 @@ automatically uses simpler Objective-C glass controls instead.
 | Blur | float multiplier 0.5-2.0 | 1.0 |
 | Rim | float multiplier 0-2.0 | 1.0 |
  ## Warnings
-· Your device may or may not go into safe mode after jailbreaking. If it does, respring, and you're good to go.
+* Your device may or may not go into safe mode after jailbreaking. If it does, respring, and you're good to go.
 
-· Devices on A7 chips cannot handle Metal glass. So on an iPhone 5s, the tweak will automatically fallback to the blur renderer.
+* Devices on A7 chips cannot handle Metal glass. So on an iPhone 5s, the tweak will automatically fallback to the blur renderer.
 
-· There may be some lag with Metal glass enabled. If you want no lag, disable Metal glass in settings.
+* There may be some lag with Metal glass enabled. If you want no lag, disable Metal glass in settings.
 
-· The tweak is only compatible with iOS 12.2 - 12.5.8. If you want Liquid (Gl)ass on iOS 13-14, use LiquidGlassKit and make your own tweak. iOS 15 and higher is compatible with the original Liquid (Gl)ass tweak and Vitreux.
+* The tweak is only compatible with iOS 12.2 - 12.5.8. If you want Liquid (Gl)ass on iOS 13-14, use LiquidGlassKit and make your own tweak. iOS 15 and higher is compatible with the original Liquid (Gl)ass tweak and Vitreux.
 
 12/18/26: I also just added a "changelogs" file that has all the changelogs on the versions that are available on my repository.
