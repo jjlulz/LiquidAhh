@@ -22,19 +22,19 @@ typedef struct {
 } LGStyle;
 
 static const LGStyle kStyles[] = {
-    //  prefix          blur  sat  tintW tintA rim
-    { "Dock",           14.0, 1.6, 1.0,  0.10, 0.55 },
-    { "FolderIcon",     10.0, 1.6, 1.0,  0.12, 0.60 },
-    { "OpenFolder",     18.0, 1.5, 0.0,  0.22, 0.40 },
-    { "Banner",         16.0, 1.6, 1.0,  0.45, 0.50 },
-    { "Notification",   16.0, 1.6, 1.0,  0.40, 0.45 },
-    { "ControlCenter",  16.0, 1.6, 1.0,  0.12, 0.50 },
-    { "Passcode",       12.0, 1.5, 0.0,  0.12, 0.55 },
-    { "VolumeHUD",      14.0, 1.6, 1.0,  0.18, 0.50 },
-    { "Keyboard",       20.0, 1.5, 1.0,  0.35, 0.35 },
-    { "Alerts",         18.0, 1.5, 1.0,  0.30, 0.50 },
-    { "ActionSheet",    18.0, 1.5, 1.0,  0.30, 0.50 },
-    { "CalloutBar",     18.0, 1.6, 0.0,  0.50, 0.45 },
+    //  prefix          blur  sat   tintW tintA rim
+    { "Dock",           14.0, 1.6,  1.0,  0.10, 0.55 },
+    { "FolderIcon",      6.0, 1.15, 1.0,  0.12, 0.0  }, // patched: lower blur/sat, rim off
+    { "OpenFolder",     12.0, 1.15, 0.0,  0.22, 0.30 }, // patched: lower blur/sat
+    { "Banner",         16.0, 1.6,  1.0,  0.45, 0.50 },
+    { "Notification",   16.0, 1.6,  1.0,  0.40, 0.45 },
+    { "ControlCenter",  16.0, 1.6,  1.0,  0.12, 0.50 },
+    { "Passcode",       12.0, 1.5,  0.0,  0.12, 0.55 },
+    { "VolumeHUD",      14.0, 1.6,  1.0,  0.18, 0.50 },
+    { "Keyboard",       20.0, 1.5,  1.0,  0.35, 0.35 },
+    { "Alerts",         18.0, 1.5,  1.0,  0.30, 0.50 },
+    { "ActionSheet",    18.0, 1.5,  1.0,  0.30, 0.50 },
+    { "CalloutBar",     18.0, 1.6,  0.0,  0.50, 0.45 },
 };
 
 static const LGStyle *LGStyleForPrefix(NSString *prefix) {
@@ -43,7 +43,8 @@ static const LGStyle *LGStyleForPrefix(NSString *prefix) {
     return NULL;
 }
 
-static const NSUInteger kMaxLiveGlasses = 28;   // hard cap: A8 GPU + 1 GB RAM
+static const NSUInteger kMaxLiveGlasses = 16;   // hard cap: A8 GPU + 1 GB RAM (lowered from 28)
+static const NSUInteger kMaxLiveMetal = 10;     // Metal is heavier; cap lower than blur (was 32)
 
 #pragma mark - safe private-API helpers
 
@@ -95,9 +96,10 @@ BOOL LGGlassSupported(void) {
 // area budget keeps the capture cost predictable on small GPUs
 static CGFloat LGScaleForSize(CGSize size) {
     CGFloat area = size.width * size.height;
-    if (area <= 1.0) return 0.5;
+    if (area <= 1.0) return 0.4;
     CGFloat quality = fmin(1.0, fmax(0.3, LGPrefFloat(@"Quality", 1.0)));
     CGFloat scale = sqrt((6000.0 * quality) / area);
+    if (area < 8000.0) return fmin(0.4, fmax(0.2, scale)); // small icons: cap low
     return fmin(0.75, fmax(0.2, scale));
 }
 
@@ -147,24 +149,26 @@ static CGFloat LGScaleForSize(CGSize size) {
     [self addSubview:_tint];
 
     CGFloat rim = fmax(0.0, fmin(1.0, _style.rim * LGPrefFloat(@"Rim", 1.0)));
-    id clear = (id)UIColor.clearColor.CGColor;
-    _rim = [CAGradientLayer layer];
-    _rim.locations = @[@0.0, @0.12, @0.34, @0.66, @0.88, @1.0];
-    _rim.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.90].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.35].CGColor,
-        clear, clear,
-        (id)[UIColor colorWithWhite:0.0 alpha:rim * 0.12].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.40].CGColor,
-    ];
-    _rim.startPoint = CGPointMake(0.854, 0.146);   // fixed highlight angle, no motion updates
-    _rim.endPoint   = CGPointMake(0.146, 0.854);
-    _rimMask = [CALayer layer];
-    _rimMask.backgroundColor = UIColor.clearColor.CGColor;
-    _rimMask.borderColor = UIColor.blackColor.CGColor;
-    _rimMask.borderWidth = 1.0;
-    _rim.mask = _rimMask;
-    [self.layer addSublayer:_rim];
+    if (rim > 0.001) {
+        id clear = (id)UIColor.clearColor.CGColor;
+        _rim = [CAGradientLayer layer];
+        _rim.locations = @[@0.0, @0.12, @0.34, @0.66, @0.88, @1.0];
+        _rim.colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.90].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.35].CGColor,
+            clear, clear,
+            (id)[UIColor colorWithWhite:0.0 alpha:rim * 0.12].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:rim * 0.40].CGColor,
+        ];
+        _rim.startPoint = CGPointMake(0.854, 0.146);   // fixed highlight angle, no motion updates
+        _rim.endPoint   = CGPointMake(0.146, 0.854);
+        _rimMask = [CALayer layer];
+        _rimMask.backgroundColor = UIColor.clearColor.CGColor;
+        _rimMask.borderColor = UIColor.blackColor.CGColor;
+        _rimMask.borderWidth = 1.0;
+        _rim.mask = _rimMask;
+        [self.layer addSublayer:_rim];
+    }
 
     [self lgApplyFilters];
     return self;
@@ -213,9 +217,11 @@ static CGFloat LGScaleForSize(CGSize size) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     LGApplyCorner(self.layer, _lgRadius);
-    _rim.frame = bounds;
-    _rimMask.frame = bounds;
-    LGApplyCorner(_rimMask, _lgRadius);
+    if (_rim) {
+        _rim.frame = bounds;
+        _rimMask.frame = bounds;
+        LGApplyCorner(_rimMask, _lgRadius);
+    }
     [CATransaction commit];
     [self lgApplyFilters];
 }
@@ -226,7 +232,6 @@ static CGFloat LGScaleForSize(CGSize size) {
 
 static BOOL sMetalReady;
 static NSString *const kLGKDir = @"/Library/PreferenceBundles/LiquidAss12Prefs.bundle/LGK";
-static const NSUInteger kMaxLiveMetal = 32;   // each one is a 15-30 fps Metal view (paused when off screen)
 
 BOOL LGMetalPrepare(void) {
     static BOOL done;
@@ -262,8 +267,10 @@ BOOL LGMetalPrepare(void) {
 
 static BOOL LGUseMetal(NSString *prefix) {
     if (!sMetalReady || !LGPrefBool(@"Metal.Enabled", YES)) return NO;
-    // everything defaults to Metal; each host has its own switch (<host>.Metal) in Settings
-    return LGPrefBool([prefix stringByAppendingString:@".Metal"], YES);
+    // Default Metal OFF for FolderIcon and OpenFolder (16 small panels fry A8); opt-in via Settings.
+    BOOL fallback = !([prefix isEqualToString:@"FolderIcon"] ||
+                      [prefix isEqualToString:@"OpenFolder"]);
+    return LGPrefBool([prefix stringByAppendingString:@".Metal"], fallback);
 }
 
 @interface LGMetalGlassView : UIView <LGGlassLike>
@@ -296,7 +303,9 @@ static BOOL LGUseMetal(NSString *prefix) {
     if (framesPerSecond != 30 && [_panel respondsToSelector:fps])
         ((void (*)(id, SEL, NSInteger))objc_msgSend)(_panel, fps, framesPerSecond);
     // dark hosts keep light text: they need a dark glass tint instead of the default light one
-    if ([prefix isEqualToString:@"CalloutBar"] || [prefix isEqualToString:@"Passcode"]) {
+    if ([prefix isEqualToString:@"CalloutBar"] ||
+        [prefix isEqualToString:@"Passcode"]  ||
+        [prefix isEqualToString:@"OpenFolder"]) {
         SEL tint = NSSelectorFromString(@"setTintWhite:alpha:");
         if ([_panel respondsToSelector:tint])
             ((void (*)(id, SEL, double, double))objc_msgSend)(_panel, tint, 0.10, 0.80);
@@ -330,10 +339,14 @@ static void *kGlassKey  = &kGlassKey;
 static void *kHiddenKey = &kHiddenKey;
 static NSHashTable<UIView<LGGlassLike> *> *sLiveGlasses;
 
-static NSUInteger LGLiveCount(BOOL metalOnly) {
+static NSUInteger LGLiveCount(BOOL metalOnly, NSString *prefixOrNil) {
     NSUInteger count = 0;
-    for (UIView<LGGlassLike> *glass in sLiveGlasses.allObjects)
-        if (glass.superview && (!metalOnly || [glass isKindOfClass:LGMetalGlassView.class])) count++;
+    for (UIView<LGGlassLike> *glass in sLiveGlasses.allObjects) {
+        if (!glass.superview) continue;
+        if (metalOnly && ![glass isKindOfClass:LGMetalGlassView.class]) continue;
+        if (prefixOrNil && ![glass.lgPrefix isEqualToString:prefixOrNil]) continue;
+        count++;
+    }
     return count;
 }
 
@@ -369,8 +382,10 @@ UIView *LGInstallGlass(UIView *stock, NSString *prefix, CGFloat radius) {
     }
     if (!glass) {
         const LGStyle *style = LGStyleForPrefix(prefix);
-        if (!style || LGLiveCount(NO) >= kMaxLiveGlasses) return nil;
-        if (LGUseMetal(prefix) && LGLiveCount(YES) < kMaxLiveMetal)
+        if (!style || LGLiveCount(NO, nil) >= kMaxLiveGlasses) return nil;
+        // Cap simultaneous FolderIcon glasses at 4 to avoid 16 backdrop layers on A8
+        if ([prefix isEqualToString:@"FolderIcon"] && LGLiveCount(NO, @"FolderIcon") >= 4) return nil;
+        if (LGUseMetal(prefix) && LGLiveCount(YES, nil) < kMaxLiveMetal)
             glass = [[LGMetalGlassView alloc] initWithPrefix:prefix];
         if (!glass.lgOperational)   // Metal not wanted / not available: stock-blur renderer
             glass = [[LGGlassView alloc] initWithPrefix:prefix style:style];
