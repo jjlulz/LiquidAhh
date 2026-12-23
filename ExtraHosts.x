@@ -1085,6 +1085,71 @@ static void EHSyncCalloutBar(UIView *bar) {
 %end
 %end
 
+#pragma mark - navigation bar buttons (LiquidLensView on _UIButtonBarButton)
+// LiquidLensView (LiquidGlassKit): a soft capsule behind a button that turns into the Metal glass lens while
+// it is pressed. On iOS 12 nav bar / toolbar items, including the back button, are _UIButtonBarButton views.
+// Needs the Metal glass: without it nothing is added and the buttons stay stock.
+
+static void *kEHLensKey = &kEHLensKey;
+static NSHashTable<UIView *> *sEHNavButtons;
+
+static void EHRemoveLens(UIView *button) {
+    UIView *lens = objc_getAssociatedObject(button, kEHLensKey);
+    if (!lens) return;
+    [lens removeFromSuperview];
+    objc_setAssociatedObject(button, kEHLensKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void EHSyncNavButton(UIView *button) {
+    if (!sEHNavButtons) sEHNavButtons = [NSHashTable weakObjectsHashTable];
+    [sEHNavButtons addObject:button];
+    if (!LGActive()) return;
+    CGFloat width = CGRectGetWidth(button.bounds), height = CGRectGetHeight(button.bounds);
+    if (!button.window || !LGHostEnabled(@"NavButtons") || width < 24.0 || height < 24.0) { EHRemoveLens(button); return; }
+
+    UIView *lens = objc_getAssociatedObject(button, kEHLensKey);
+    if (!lens) {
+        if (!LGMetalPrepare()) return;                       // the lens needs the Metal glass
+        Class lensClass = NSClassFromString(@"LGKLens");
+        if (!lensClass) return;
+        lens = [[lensClass alloc] init];
+        if (![lens isKindOfClass:UIView.class]) return;
+        lens.userInteractionEnabled = NO;                    // never steal the button's touches
+        SEL setColor = NSSelectorFromString(@"setRestingBackgroundColor:");
+        if ([lens respondsToSelector:setColor])
+            ((void (*)(id, SEL, UIColor *))objc_msgSend)(lens, setColor, [UIColor colorWithWhite:0.5 alpha:0.22]);
+        objc_setAssociatedObject(button, kEHLensKey, lens, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        LGDumpOnce(button, @"nav button");
+    }
+    if (lens.superview != button) [button insertSubview:lens atIndex:0];
+    CGFloat pillHeight = MIN(height, 32.0);
+    CGRect frame = CGRectMake(-4.0, (height - pillHeight) * 0.5, width + 8.0, pillHeight);
+    if (!CGRectEqualToRect(lens.frame, frame)) lens.frame = frame;
+}
+
+static void EHSetNavLift(UIView *button, BOOL lifted) {
+    UIView *lens = objc_getAssociatedObject(button, kEHLensKey);
+    SEL lift = NSSelectorFromString(@"setLifted:animated:alongsideAnimations:completion:");
+    if (!lens || ![lens respondsToSelector:lift]) return;
+    @try {
+        ((void (*)(id, SEL, BOOL, BOOL, id, id))objc_msgSend)(lens, lift, lifted, YES, nil, nil);
+    } @catch (NSException *exception) {
+        LGLog(@"extra: lens exception %@", exception.reason);
+    }
+}
+
+%group EHNavButtons
+%hook _UIButtonBarButton
+- (void)didMoveToWindow { %orig; EHRun((UIView *)self, EHSyncNavButton); }
+- (void)layoutSubviews  { %orig; EHRun((UIView *)self, EHSyncNavButton); }
+- (void)setHighlighted:(BOOL)highlighted {
+    %orig;
+    EHRun((UIView *)self, EHSyncNavButton);
+    EHSetNavLift((UIView *)self, highlighted);
+}
+%end
+%end
+
 #pragma mark - init (idempotent, retried when frameworks load late)
 
 static BOOL sInitRootA, sInitRootB, sInitBtnA, sInitBtnB, sInitBtnC, sInitBtnD, sImageHook, sInitKB, sInitAlerts;
@@ -1145,6 +1210,7 @@ static void EHRelayoutTracked(void) {
     for (UIView *view in sEHKeyboardBackdrops.allObjects) if (view.window) [view setNeedsLayout];
     for (UIView *view in sEHPassRoots.allObjects) if (view.window) [view setNeedsLayout];
     for (UIView *view in sEHCalloutBars.allObjects) if (view.window) [view setNeedsLayout];
+    for (UIView *view in sEHNavButtons.allObjects) if (view.window) [view setNeedsLayout];
 }
 
 %ctor {
@@ -1162,6 +1228,7 @@ static void EHRelayoutTracked(void) {
         if (LGHostEnabled(@"Keyboard") && NSClassFromString(@"UIKBBackdropView")) { sInitKB = YES; %init(EHKB); }
         if (LGHostEnabled(@"Alerts")) EHInitAlerts();
         if (LGHostEnabled(@"CalloutBar") && NSClassFromString(@"UICalloutBar")) { %init(EHCalloutBar); }
+        if (LGHostEnabled(@"NavButtons") && NSClassFromString(@"_UIButtonBarButton")) { %init(EHNavButtons); }
         if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
             EHInitPasscode();
             if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
