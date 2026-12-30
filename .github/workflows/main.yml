@@ -1,7 +1,6 @@
-
 name: deb
 
-"on":
+on:
   push:
     branches:
       - main
@@ -9,27 +8,31 @@ name: deb
 
 jobs:
   build:
-    runs-on: xcode-27
-
+    runs-on: macos-15-intel
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: install tools
+      - name: install tools (fast, no brew source builds)
         run: |
-          brew install ldid dpkg make
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          # Download prebuilt macOS ldid binary directly (skips compiling ldid + xz via brew)
+          sudo mkdir -p /usr/local/bin
+          sudo curl -fsSL https://github.com -o /usr/local/bin/ldid
+          sudo chmod +x /usr/local/bin/ldid
+
+          # Install dpkg only, disabling Homebrew auto-update
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dpkg
 
       - name: theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
       - name: sdks
         run: |
           git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
           mkdir -p "$HOME/theos/sdks"
-          find "$RUNNER_TEMP/theos-sdks" -maxdepth 1 -name "*.sdk" -exec cp -R {} "$HOME/theos/sdks/" \;
+          cp -R "$RUNNER_TEMP/theos-sdks/iPhoneOS12.4.sdk" "$HOME/theos/sdks/"
 
       - name: build
         run: make clean package FINALPACKAGE=1
