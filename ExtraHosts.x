@@ -1257,15 +1257,15 @@ static void EHCoverSheetSync(UIView *controllerRoot) {
 %hook SBNotificationCenterViewController
 - (void)viewDidLoad {
     %orig;
-    EHCoverSheetSync(self.view);
+    EHCoverSheetSync(((UIViewController *)self).view);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    EHCoverSheetSync(self.view);
+    EHCoverSheetSync(((UIViewController *)self).view);
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    EHCoverSheetSync(self.view);
+    EHCoverSheetSync(((UIViewController *)self).view);
 }
 %end
 %end
