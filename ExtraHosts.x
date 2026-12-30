@@ -16,6 +16,8 @@
 #import "LGSupport.h"
 #import "LGGlass.h"
 
+@class SBDashBoardViewController;
+
 static BOOL sEHBusy;
 static BOOL sEHIsSpringBoard;
 static NSHashTable<UIView *> *sEHKeyboardBackdrops;
@@ -1178,24 +1180,26 @@ static UIView *EHCoverSheetMetalInstall(UIView *root) {
 }
 
 static UIView *EHCoverSheetFindBackground(UIView *root, NSUInteger depth) {
-    if (!root || depth > 5) return nil;
+    if (!root || depth > 9) return nil;
 
     NSString *name = NSStringFromClass(root.class);
-    BOOL coverSheetView =
-        [name rangeOfString:@"NotificationCenter" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"SBDashBoard" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"LockScreen" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    NSString *lower = name.lowercaseString;
+    BOOL wallpaper = [lower containsString:@"wallpaper"];
     BOOL backgroundName =
-        [name rangeOfString:@"Background" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"Backdrop" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"Panel" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"Wallpaper" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        [lower containsString:@"background"] ||
+        [lower containsString:@"backdrop"] ||
+        [lower containsString:@"material"] ||
+        [lower containsString:@"panel"] ||
+        [lower containsString:@"notification"] ||
+        [lower containsString:@"coversheet"] ||
+        [lower containsString:@"lockscreen"] ||
+        [lower containsString:@"blur"];
+    BOOL usableSize = CGRectGetWidth(root.bounds) > 100.0 &&
+                      CGRectGetHeight(root.bounds) > 60.0;
 
-    if (coverSheetView && backgroundName &&
-        CGRectGetWidth(root.bounds) > 100.0 &&
-        CGRectGetHeight(root.bounds) > 60.0) {
-        return root;
-    }
+    // Do not glass the wallpaper itself. We want the foreground CoverSheet /
+    // notification surface, which is the layer users see over the wallpaper.
+    if (!wallpaper && backgroundName && usableSize) return root;
 
     for (UIView *child in root.subviews) {
         UIView *found = EHCoverSheetFindBackground(child, depth + 1);
@@ -1230,7 +1234,11 @@ static void EHCoverSheetSync(UIView *controllerRoot) {
     if (!sEHCoverSheetRoots) sEHCoverSheetRoots = [NSHashTable weakObjectsHashTable];
 
     UIView *target = EHCoverSheetFindBackground(controllerRoot, 0);
-    if (!target) target = controllerRoot;
+    if (!target) {
+        LGLog(@"extra CoverSheet: no background/material candidate under %@ (%lu subviews)",
+              NSStringFromClass(controllerRoot.class), (unsigned long)controllerRoot.subviews.count);
+        return;
+    }
     [sEHCoverSheetRoots addObject:target];
 
     if (!LGActive() || !LGHostEnabled(@"CoverSheet") || !target.window) {
@@ -1273,10 +1281,10 @@ static void EHCoverSheetSync(UIView *controllerRoot) {
 %end
 %end
 
-// On iOS 12 the lock-screen Cover Sheet is hosted by SpringBoard's
-// Dashboard controller. Hook it as well as Notification Center: the latter
-// alone does not necessarily receive the lock-screen swipe-down lifecycle.
-%group EHDashBoardCoverSheet
+// The iOS 12 Lock Screen is hosted by SpringBoard's Dashboard controller.
+// Keep this separate from the Notification Center group because class
+// availability differs between iOS 12 builds.
+%group EHDashboardCoverSheet
 %hook SBDashBoardViewController
 - (void)viewDidLoad {
     %orig;
@@ -1293,21 +1301,25 @@ static void EHCoverSheetSync(UIView *controllerRoot) {
 %end
 %end
 
+static BOOL sInitDashboardCoverSheet;
+
 static void EHInitCoverSheet(void) {
     if (!sEHIsSpringBoard || !LGHostEnabled(@"CoverSheet")) return;
+
     if (!sInitCoverSheet && NSClassFromString(@"SBNotificationCenterViewController")) {
         sInitCoverSheet = YES;
         %init(EHCoverSheet);
         LGLog(@"extra CoverSheet initialized (SBNotificationCenterViewController)");
     }
-    static BOOL sInitDashBoardCoverSheet = NO;
-    if (!sInitDashBoardCoverSheet && NSClassFromString(@"SBDashBoardViewController")) {
-        sInitDashBoardCoverSheet = YES;
-        %init(EHDashBoardCoverSheet);
-        LGLog(@"extra CoverSheet initialized (SBDashBoardViewController)");
+
+    if (!sInitDashboardCoverSheet && NSClassFromString(@"SBDashBoardViewController")) {
+        sInitDashboardCoverSheet = YES;
+        %init(EHDashboardCoverSheet);
+        LGLog(@"extra Lock Screen glass initialized (SBDashBoardViewController)");
     }
-    if (!sInitCoverSheet && !sInitDashBoardCoverSheet) {
-        LGLog(@"extra CoverSheet: no supported Cover Sheet controller class found");
+
+    if (!sInitCoverSheet && !sInitDashboardCoverSheet) {
+        LGLog(@"extra CoverSheet: no supported iOS 12 controller class found");
     }
 }
 
