@@ -1181,14 +1181,17 @@ static UIView *EHCoverSheetFindBackground(UIView *root, NSUInteger depth) {
     if (!root || depth > 5) return nil;
 
     NSString *name = NSStringFromClass(root.class);
-    BOOL notificationView =
-        [name rangeOfString:@"NotificationCenter" options:NSCaseInsensitiveSearch].location != NSNotFound;
+    BOOL coverSheetView =
+        [name rangeOfString:@"NotificationCenter" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [name rangeOfString:@"SBDashBoard" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [name rangeOfString:@"LockScreen" options:NSCaseInsensitiveSearch].location != NSNotFound;
     BOOL backgroundName =
         [name rangeOfString:@"Background" options:NSCaseInsensitiveSearch].location != NSNotFound ||
         [name rangeOfString:@"Backdrop" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [name rangeOfString:@"Panel" options:NSCaseInsensitiveSearch].location != NSNotFound;
+        [name rangeOfString:@"Panel" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [name rangeOfString:@"Wallpaper" options:NSCaseInsensitiveSearch].location != NSNotFound;
 
-    if (notificationView && backgroundName &&
+    if (coverSheetView && backgroundName &&
         CGRectGetWidth(root.bounds) > 100.0 &&
         CGRectGetHeight(root.bounds) > 60.0) {
         return root;
@@ -1270,14 +1273,41 @@ static void EHCoverSheetSync(UIView *controllerRoot) {
 %end
 %end
 
+// On iOS 12 the lock-screen Cover Sheet is hosted by SpringBoard's
+// Dashboard controller. Hook it as well as Notification Center: the latter
+// alone does not necessarily receive the lock-screen swipe-down lifecycle.
+%group EHDashBoardCoverSheet
+%hook SBDashBoardViewController
+- (void)viewDidLoad {
+    %orig;
+    EHCoverSheetSync(((UIViewController *)self).view);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    EHCoverSheetSync(((UIViewController *)self).view);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    EHCoverSheetSync(((UIViewController *)self).view);
+}
+%end
+%end
+
 static void EHInitCoverSheet(void) {
-    if (!sEHIsSpringBoard || !LGHostEnabled(@"CoverSheet") || sInitCoverSheet) return;
-    if (NSClassFromString(@"SBNotificationCenterViewController")) {
+    if (!sEHIsSpringBoard || !LGHostEnabled(@"CoverSheet")) return;
+    if (!sInitCoverSheet && NSClassFromString(@"SBNotificationCenterViewController")) {
         sInitCoverSheet = YES;
         %init(EHCoverSheet);
-        LGLog(@"extra CoverSheet initialized (iOS 12 SBNotificationCenterViewController)");
-    } else {
-        LGLog(@"extra CoverSheet: SBNotificationCenterViewController not found on this iOS build");
+        LGLog(@"extra CoverSheet initialized (SBNotificationCenterViewController)");
+    }
+    static BOOL sInitDashBoardCoverSheet = NO;
+    if (!sInitDashBoardCoverSheet && NSClassFromString(@"SBDashBoardViewController")) {
+        sInitDashBoardCoverSheet = YES;
+        %init(EHDashBoardCoverSheet);
+        LGLog(@"extra CoverSheet initialized (SBDashBoardViewController)");
+    }
+    if (!sInitCoverSheet && !sInitDashBoardCoverSheet) {
+        LGLog(@"extra CoverSheet: no supported Cover Sheet controller class found");
     }
 }
 
