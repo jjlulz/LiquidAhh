@@ -1,6 +1,7 @@
+
 name: deb
 
-on:
+"on":
   push:
     branches:
       - main
@@ -8,38 +9,32 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: xcode-27
+
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux build dependencies
+      - name: install tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fakeroot build-essential perl clang llvm git unzip curl xz-utils dpkg-dev
+          brew install ldid dpkg make
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Install Theos, ldid, and Linux iOS toolchain
+      - name: theos
         run: |
-          git clone --depth 1 --recursive https://github.com "$HOME/theos"
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
-          curl -fsSL https://github.com -o "$HOME/theos/bin/ldid"
-          chmod +x "$HOME/theos/bin/ldid"
-
-          mkdir -p "$HOME/theos/toolchain/linux/iphone"
-          curl -fsSL https://github.com -o /tmp/toolchain.tar.xz
-          tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
-
-      - name: Install iOS 12.4 SDK
+      - name: sdks
         run: |
-          git clone --depth 1 https://github.com "$RUNNER_TEMP/theos-sdks"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
           mkdir -p "$HOME/theos/sdks"
-          cp -R "$RUNNER_TEMP/theos-sdks/iPhoneOS12.4.sdk" "$HOME/theos/sdks/"
+          find "$RUNNER_TEMP/theos-sdks" -maxdepth 1 -name "*.sdk" -exec cp -R {} "$HOME/theos/sdks/" \;
 
-      - name: Build .deb
+      - name: build
         run: make clean package FINALPACKAGE=1
 
-      - name: Check package contents
+      - name: check package contents
         run: |
           echo "== deb contents =="
           dpkg-deb -c packages/*.deb
