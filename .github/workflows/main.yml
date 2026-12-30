@@ -8,36 +8,38 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: install tools (fast, no brew source builds)
+      - name: Install Linux build dependencies
         run: |
-          # Download prebuilt macOS ldid binary directly (skips compiling ldid + xz via brew)
-          sudo mkdir -p /usr/local/bin
-          sudo curl -fsSL https://github.com -o /usr/local/bin/ldid
-          sudo chmod +x /usr/local/bin/ldid
+          sudo apt-get update
+          sudo apt-get install -y fakeroot build-essential perl clang llvm git unzip curl xz-utils dpkg-dev
 
-          # Install dpkg only, disabling Homebrew auto-update
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dpkg
-
-      - name: theos
+      - name: Install Theos, ldid, and Linux iOS toolchain
         run: |
-          git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 --recursive https://github.com "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
-      - name: sdks
+          curl -fsSL https://github.com -o "$HOME/theos/bin/ldid"
+          chmod +x "$HOME/theos/bin/ldid"
+
+          mkdir -p "$HOME/theos/toolchain/linux/iphone"
+          curl -fsSL https://github.com -o /tmp/toolchain.tar.xz
+          tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
+
+      - name: Install iOS 12.4 SDK
         run: |
-          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          git clone --depth 1 https://github.com "$RUNNER_TEMP/theos-sdks"
           mkdir -p "$HOME/theos/sdks"
           cp -R "$RUNNER_TEMP/theos-sdks/iPhoneOS12.4.sdk" "$HOME/theos/sdks/"
 
-      - name: build
+      - name: Build .deb
         run: make clean package FINALPACKAGE=1
 
-      - name: check package contents
+      - name: Check package contents
         run: |
           echo "== deb contents =="
           dpkg-deb -c packages/*.deb
