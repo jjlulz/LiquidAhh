@@ -465,7 +465,7 @@ fragment half4 liquidGlassEffect(VertexOutput input [[stage_in]],
 
         if (edgeShiftFactor <= 0.0f) {
             outputColor = background.sample(textureSampler, float2(input.uv));
-            outputColor = mix(outputColor, half4(half3(uniforms.materialTint.rgb), 1.0h), half(uniforms.materialTint.a * 0.64f));
+            outputColor = mix(outputColor, half4(half3(uniforms.materialTint.rgb), 1.0h), half(uniforms.materialTint.a * 0.8f));
         } else {
             float2 surfaceNormal = computeSurfaceNormal(fragmentPixelCoord, uniforms);
             // Dispersion-sampled refraction (scale/aspect corrected)
