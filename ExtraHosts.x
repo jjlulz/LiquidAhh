@@ -16,8 +16,6 @@
 #import "LGSupport.h"
 #import "LGGlass.h"
 
-@class SBDashBoardViewController;
-
 static BOOL sEHBusy;
 static BOOL sEHIsSpringBoard;
 static NSHashTable<UIView *> *sEHKeyboardBackdrops;
@@ -1152,176 +1150,28 @@ static void EHSetNavLift(UIView *button, BOOL lifted) {
 %end
 %end
 
+#pragma mark - cover sheet probe (swipe down from the top)
+// Logs the whole cover sheet window tree, the first time a notification platter appears in it, so the view
+// that holds the pulled-down curtain can be targeted for a glass slab. Changes nothing on screen.
 
-#pragma mark - iOS 12 Cover Sheet / Notification Center (Metal glass)
-
-static const void *kEHCoverSheetOriginalBackgroundKey = &kEHCoverSheetOriginalBackgroundKey;
-static NSHashTable<UIView *> *sEHCoverSheetRoots;
-static BOOL sInitCoverSheet;
-
-static NSString * const kEHCoverSheetMetalResources =
-    @"/Library/Application Support/LiquidAss/Metal";
-
-static UIView *EHCoverSheetMetalInstall(UIView *root) {
-    if (!root || !LGActive() || !LGHostEnabled(@"CoverSheet")) return nil;
-
-    Class host = NSClassFromString(@"LGMetalGlassHost");
-    SEL install = NSSelectorFromString(@"installInView:resourceDirectory:");
-    if (!host || ![host respondsToSelector:install]) return nil;
-
-    UIView *(*invoke)(id, SEL, UIView *, NSString *) =
-        (UIView *(*)(id, SEL, UIView *, NSString *))objc_msgSend;
-    @try {
-        return invoke(host, install, root, kEHCoverSheetMetalResources);
-    } @catch (NSException *exception) {
-        LGLog(@"extra CoverSheet Metal install exception: %@", exception.reason);
-        return nil;
-    }
+static void EHCoverSheetDump(UIWindow *window) {
+    EHDumpAlertOnce(window, @"cover sheet window tree");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        EHDumpAlertOnce(window, @"cover sheet window tree (1.5 s later)");
+    });
 }
 
-static UIView *EHCoverSheetFindBackground(UIView *root, NSUInteger depth) {
-    if (!root || depth > 9) return nil;
-
-    NSString *name = NSStringFromClass(root.class);
-    NSString *lower = name.lowercaseString;
-    BOOL wallpaper = [lower containsString:@"wallpaper"];
-    BOOL backgroundName =
-        [lower containsString:@"background"] ||
-        [lower containsString:@"backdrop"] ||
-        [lower containsString:@"material"] ||
-        [lower containsString:@"panel"] ||
-        [lower containsString:@"notification"] ||
-        [lower containsString:@"coversheet"] ||
-        [lower containsString:@"lockscreen"] ||
-        [lower containsString:@"blur"];
-    BOOL usableSize = CGRectGetWidth(root.bounds) > 100.0 &&
-                      CGRectGetHeight(root.bounds) > 60.0;
-
-    // Do not glass the wallpaper itself. We want the foreground CoverSheet /
-    // notification surface, which is the layer users see over the wallpaper.
-    if (!wallpaper && backgroundName && usableSize) return root;
-
-    for (UIView *child in root.subviews) {
-        UIView *found = EHCoverSheetFindBackground(child, depth + 1);
-        if (found) return found;
-    }
-    return nil;
-}
-
-static void EHCoverSheetRemove(UIView *root) {
-    if (!root) return;
-
-    Class host = NSClassFromString(@"LGMetalGlassHost");
-    SEL remove = NSSelectorFromString(@"removeFromView:");
-    if (host && [host respondsToSelector:remove]) {
-        @try {
-            ((void (*)(id, SEL, UIView *))objc_msgSend)(host, remove, root);
-        } @catch (NSException *exception) {
-            LGLog(@"extra CoverSheet Metal remove exception: %@", exception.reason);
-        }
-    }
-
-    EHRemove(root);
-    id original = objc_getAssociatedObject(root, kEHCoverSheetOriginalBackgroundKey);
-    if (original) root.backgroundColor = (original == NSNull.null) ? nil : original;
-    objc_setAssociatedObject(root, kEHCoverSheetOriginalBackgroundKey, nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [sEHCoverSheetRoots removeObject:root];
-}
-
-static void EHCoverSheetSync(UIView *controllerRoot) {
-    if (!controllerRoot) return;
-    if (!sEHCoverSheetRoots) sEHCoverSheetRoots = [NSHashTable weakObjectsHashTable];
-
-    UIView *target = EHCoverSheetFindBackground(controllerRoot, 0);
-    if (!target) {
-        LGLog(@"extra CoverSheet: no background/material candidate under %@ (%lu subviews)",
-              NSStringFromClass(controllerRoot.class), (unsigned long)controllerRoot.subviews.count);
-        return;
-    }
-    [sEHCoverSheetRoots addObject:target];
-
-    if (!LGActive() || !LGHostEnabled(@"CoverSheet") || !target.window) {
-        EHCoverSheetRemove(target);
-        return;
-    }
-
-    if (!objc_getAssociatedObject(target, kEHCoverSheetOriginalBackgroundKey)) {
-        objc_setAssociatedObject(target, kEHCoverSheetOriginalBackgroundKey,
-                                 target.backgroundColor ?: (id)NSNull.null,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    // Keep the stock fill from covering the renderer. The original color is restored
-    // when the host is disabled or the view leaves the window.
-    target.backgroundColor = UIColor.clearColor;
-
-    UIView *metal = EHCoverSheetMetalInstall(target);
-    if (!metal) {
-        // Safe fallback to the existing ExtraHosts glass path if the Swift bridge or
-        // runtime Metal resources are unavailable.
-        EHInstall(target, @"CoverSheet", target.layer.cornerRadius);
-    }
-}
-
-%group EHCoverSheet
-%hook SBNotificationCenterViewController
-- (void)viewDidLoad {
+%group EHCoverProbe
+%hook PLPlatterView
+- (void)didMoveToWindow {
     %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
+    UIWindow *window = ((UIView *)self).window;
+    if (window && LGActive() && [NSStringFromClass(window.class) containsString:@"CoverSheet"]) {
+        @try { EHCoverSheetDump(window); } @catch (NSException *exception) { LGLog(@"extra: probe exception %@", exception.reason); }
+    }
 }
 %end
 %end
-
-// The iOS 12 Lock Screen is hosted by SpringBoard's Dashboard controller.
-// Keep this separate from the Notification Center group because class
-// availability differs between iOS 12 builds.
-%group EHDashboardCoverSheet
-%hook SBDashBoardViewController
-- (void)viewDidLoad {
-    %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    EHCoverSheetSync(((UIViewController *)self).view);
-}
-%end
-%end
-
-static BOOL sInitDashboardCoverSheet;
-
-static void EHInitCoverSheet(void) {
-    if (!sEHIsSpringBoard || !LGHostEnabled(@"CoverSheet")) return;
-
-    if (!sInitCoverSheet && NSClassFromString(@"SBNotificationCenterViewController")) {
-        sInitCoverSheet = YES;
-        %init(EHCoverSheet);
-        LGLog(@"extra CoverSheet initialized (SBNotificationCenterViewController)");
-    }
-
-    if (!sInitDashboardCoverSheet && NSClassFromString(@"SBDashBoardViewController")) {
-        sInitDashboardCoverSheet = YES;
-        %init(EHDashboardCoverSheet);
-        LGLog(@"extra Lock Screen glass initialized (SBDashBoardViewController)");
-    }
-
-    if (!sInitCoverSheet && !sInitDashboardCoverSheet) {
-        LGLog(@"extra CoverSheet: no supported iOS 12 controller class found");
-    }
-}
 
 #pragma mark - init (idempotent, retried when frameworks load late)
 
@@ -1384,9 +1234,6 @@ static void EHRelayoutTracked(void) {
     for (UIView *view in sEHPassRoots.allObjects) if (view.window) [view setNeedsLayout];
     for (UIView *view in sEHCalloutBars.allObjects) if (view.window) [view setNeedsLayout];
     for (UIView *view in sEHNavButtons.allObjects) if (view.window) [view setNeedsLayout];
-    for (UIView *view in sEHCoverSheetRoots.allObjects) {
-        if (view.window) EHCoverSheetSync(view);
-    }
 }
 
 %ctor {
@@ -1405,7 +1252,7 @@ static void EHRelayoutTracked(void) {
         if (LGHostEnabled(@"Alerts")) EHInitAlerts();
         if (LGHostEnabled(@"CalloutBar") && NSClassFromString(@"UICalloutBar")) { %init(EHCalloutBar); }
         if (LGHostEnabled(@"NavButtons") && NSClassFromString(@"_UIButtonBarButton")) { %init(EHNavButtons); }
-        if (sEHIsSpringBoard && LGHostEnabled(@"CoverSheet")) EHInitCoverSheet();
+        if (sEHIsSpringBoard && NSClassFromString(@"PLPlatterView")) { %init(EHCoverProbe); }
         if (sEHIsSpringBoard && LGHostEnabled(@"Passcode")) {
             EHInitPasscode();
             if (!sImageHook) { sImageHook = YES; _dyld_register_func_for_add_image(EHImageAdded); }
