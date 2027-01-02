@@ -1,4 +1,5 @@
 # Liquid (Gl)ass 12 by jjlulz.
+# This tweak will no longer be getting features. It will only be getting bug fixes from now on.
 
 iOS 12 port of **Liquid (Gl)ass** by dylv (https://github.com/winaviation-tweaks/liquidass), made for the
 iPod touch 6th generation (arm64, rootful, iOS 12.x).
